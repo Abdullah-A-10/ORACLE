@@ -55,7 +55,6 @@ npm run dev
 
 ## 📊 Benchmark Results (A* vs. Dijkstra)
 
-> *(Insert your dashboard and terminal screenshots here)*
 
 | Algorithm | Nodes Explored | Execution Time | Notes |
 | :--- | :--- | :--- | :--- |
