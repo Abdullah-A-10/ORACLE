@@ -1,0 +1,29 @@
+/* Mode Toggle */
+.mode-toggle {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 15px;
+}
+.mode-toggle button {
+  flex: 1;
+  background: #334155;
+  font-size: 13px;
+  padding: 10px;
+}
+.mode-toggle button.active {
+  background: #3b82f6;
+}
+.mode-toggle button.active.dispatch {
+  background: #ef4444;
+}
+
+/* Dispatch Styling */
+.dispatch-panel p { font-size: 13px; color: #cbd5e1; }
+.pulse { animation: pulse 1.5s infinite; color: #ef4444; font-weight: bold; }
+@keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
+
+.dispatch-box {
+  border-left-color: #ef4444;
+  margin-top: 15px;
+}
+.dispatch-box h3 { color: #ef4444; }
