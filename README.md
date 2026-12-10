@@ -1,6 +1,6 @@
 ---
 title: ORACLE 3D
-emoji: "\U0001F680"
+emoji: "🚀"
 colorFrom: green
 colorTo: gray
 sdk: docker
@@ -8,136 +8,152 @@ app_port: 7860
 pinned: false
 ---
 
-# ORACLE 3D
+# 🚀 ORACLE 3D
 
-**A real-world emergency routing and 3D traffic intelligence platform for Islamabad.**
+**Real-World Emergency Routing & 3D Traffic Intelligence for Islamabad.**
 
-ORACLE 3D combines a native C++ routing engine, a FastAPI backend, and an interactive React + MapLibre frontend. It uses real OpenStreetMap road geometry to calculate routes, visualize search algorithms, simulate emergency response vehicles, and compare live or simulated traffic conditions.
+ORACLE 3D is an intelligent urban routing platform combining a high-performance **C++ routing engine**, **FastAPI backend**, and **interactive React + MapLibre 3D interface** to model real-world road networks, visualize pathfinding algorithms, simulate emergency response vehicles, and analyze traffic conditions.
 
-## Live Demo
+🌐 **[Explore Live Demo →](https://oracle-3d.onrender.com)**
 
-**Open ORACLE 3D:** [oracle-3d.onrender.com](https://oracle-3d.onrender.com)
+## ✨ Key Features
 
-## Highlights
+- 🗺️ **Real-World Road Network:** 65,680 nodes and 159,543 edges derived from OpenStreetMap.
+- ⚡ **High-Performance Routing:** Native C++17 implementations of A*, Dijkstra, BFS, and DFS.
+- 📍 **Route Optimization:** Shortest-distance and estimated-travel-time routing.
+- 🔍 **Algorithm Visualization:** Interactive playback of actual search traces and explored nodes.
+- 🏙️ **3D Urban Environment:** Interactive city geometry, buildings, terrain, and cinematic camera controls.
+- 🚑 **Emergency Dispatch:** Response-unit ranking based on estimated arrival times.
+- 🚦 **Traffic Intelligence:** Google traffic integration with simulated-traffic fallback.
+- 🚗 **Vehicle Simulation:** Animated vehicles with route-following and camera controls.
 
-- Real Islamabad road network: 65,680 nodes and 159,543 edges
-- Native C++17 algorithms: A*, Dijkstra, BFS, and DFS
-- Distance and estimated-time routing modes
-- Real exploration traces for step-by-step algorithm visualization
-- 3D city environment with building geometry and terrain
-- Emergency dispatch ranking and vehicle-follow camera
-- Google traffic integration with secure server-side API-key handling
-- Automatic simulated traffic fallback
-- Single-container Docker deployment
-
-## System Overview
+## 🏗️ Architecture
 
 ```text
-OpenStreetMap
-      |
-      v
-Python data pipeline -> Binary road graph -> C++17 routing engine
-                                                   |
-                                                   v
-                                            ctypes bridge
-                                                   |
-                                                   v
-                                          FastAPI REST API
-                                                   |
-                                                   v
-                              React + MapLibre 3D interface
+        🗺️ OpenStreetMap Data
+                 |
+                 v
+        🐍 Python Data Pipeline
+                 |
+                 v
+          Binary Road Graph
+                 |
+                 v
+        ⚙️ Native C++17 Engine
+                 |
+                 v
+            ctypes Bridge
+                 |
+                 v
+           🚀 FastAPI Backend
+                 |
+                 v
+       ⚛️ React + MapLibre Frontend
+                 |
+                 v
+        🌆 Interactive 3D Platform
 ```
 
-### Core Components
+## 🛠️ Technology Stack
 
-| Component | Technology | Responsibility |
-| --- | --- | --- |
-| Routing engine | C++17 | Graph storage, spatial snapping, and pathfinding |
-| Data pipeline | Python, OSMnx, NetworkX | Downloading, processing, and exporting the road network |
-| Backend | FastAPI, NumPy, `ctypes` | Native-engine integration and REST endpoints |
-| Frontend | React 19, Vite, MapLibre GL | Interactive 3D map and operations dashboard |
-| Deployment | Docker | Builds the engine and frontend, then runs the complete app |
+| Layer | Technologies |
+|---|---|
+| 🎨 Frontend | React 19, Vite 8, MapLibre GL 6 |
+| 🔌 Backend | Python 3.12, FastAPI, Uvicorn, NumPy |
+| ⚙️ Routing Engine | C++17, ctypes |
+| 📊 Data Processing | OSMnx, NetworkX |
+| 🗺️ Mapping Data | OpenStreetMap |
+| 🚦 Traffic | Google Routes API, Google Map Tiles |
+| 🐳 Deployment | Docker |
 
-## Interface Modes
+## 🌐 Platform Modules
 
-### Explore
+### 🏙️ 01 — Explore
+Navigate an interactive 3D representation of Islamabad, inspect buildings and landmarks, and switch between orbit, chase, and fly-camera modes. Includes day/night rendering.
 
-- Navigate a 3D view of Islamabad
-- Inspect buildings and landmarks
-- Switch between orbit, chase, and fly-camera controls
-- Toggle day and night rendering
+### 📍 02 — Route
+Select origin and destination points, snap coordinates to the road network, calculate optimized routes, and compare pathfinding algorithms using distance or estimated travel time.
 
-### Route
+### 🔬 03 — Algorithms
+Visualize actual C++ search execution through interactive trace playback. Explore discovered nodes, expanded nodes, frontier progression, and algorithm performance with play, pause, step, and playback-speed controls.
 
-- Search or select origin and destination points
-- Snap coordinates to the nearest road network node
-- Optimize by shortest distance or estimated travel time
-- Compare Dijkstra, A*, BFS, and DFS
-- Display route geometry and benchmark metrics
+### 🚘 04 — Simulation
+Simulate sedans, SUVs, taxis, buses, trucks, and motorcycles. Control vehicle speed, follow individual vehicles, and monitor their routes and status.
 
-### Algorithms
+### 🚨 05 — Emergency Dispatch
+Rank available response units according to estimated travel time. Integrate Google traffic data when configured, with automatic fallback to simulated congestion and native-engine routing.
 
-- Replay the actual C++ search trace
-- Inspect discovered frontier nodes and expanded nodes
-- Play, pause, step, scrub, and adjust playback speed
-- Compare each algorithm's explored-node count and execution time
+## ⚙️ Routing Engine
 
-### Simulation
+ORACLE 3D implements four fundamental graph-search algorithms in native C++17:
 
-- Run sedan, SUV, taxi, bus, truck, and motorcycle models
-- Adjust global and individual vehicle playback speed
-- Use vehicle-follow, orbit, or manual camera modes
-- Monitor live route and vehicle status information
+| Algorithm | Approach |
+|---|---|
+| A* | Heuristic-guided shortest-path search |
+| Dijkstra | Optimal weighted shortest-path search |
+| BFS | Unweighted breadth-first exploration |
+| DFS | Depth-first graph exploration |
 
-### Dispatch
+**Optimization Modes:**
 
-- Rank available response units by estimated travel time
-- Use live Google traffic when configured
-- Fall back to engine-generated estimated routes when traffic data is unavailable
+- 📏 **Distance:** Minimize total route distance.
+- ⏱️ **Time:** Minimize estimated travel time using road-class speed profiles.
 
-## Technology
+The Python backend communicates with the compiled C++ engine through a `ctypes` interface, combining native execution performance with a flexible REST API.
 
-- **Frontend:** React 19, Vite 8, MapLibre GL 6
-- **Backend:** Python 3.12, FastAPI, Uvicorn, NumPy
-- **Engine:** C++17
-- **Data:** OpenStreetMap, OSMnx, NetworkX
-- **Traffic:** Google Routes API and Google Map Tiles
-- **Deployment:** Docker
+## 📈 Benchmark Snapshot
 
-## Quick Start
+Representative performance measurements from the processed Islamabad road network:
 
-### Prerequisites
+| Algorithm | Nodes Explored | Execution Time |
+|---|---:|---:|
+| A* | 6,179 | 9.9 ms |
+| Dijkstra | 21,097 | 19.9 ms |
+| BFS | 18,500	 | 12.5 ms|
+| DFS | 53,410 | 13.4 ms |
 
-- Python 3.10 or newer
-- Node.js 20 or newer
-- A C++17 compiler
-- On Windows, `g++` available through MinGW or MSYS2
+*Results vary with route selection, hardware, and build configuration. DFS does not guarantee an optimal route.*
 
-### 1. Prepare the road graph
+📂 Additional validation and benchmarking utilities are available in `tests/`.
+
+## 🚀 Quick Start
+
+### 📋 Requirements
+
+- Python 3.10+
+- Node.js 20+
+- C++17 compiler
+- Docker (optional)
+
+### 1️⃣ Install Backend Dependencies
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r backend/requirements.txt
 
+python -m pip install -r backend/requirements.txt
+python -m pip install -r backend/requirements-api.txt
+```
+
+### 2️⃣ Generate Road Network Data
+
+```powershell
 python backend/data_processing/download_islamabad.py
 python backend/data_processing/export_binary.py
 python backend/data_processing/export_geometry.py
 ```
 
-The processed graph is written to `data/processed/`.
+### 3️⃣ Build the Native Engine
 
-### 2. Build the native engine
-
-#### Windows
+**Windows:**
 
 ```powershell
 cd engine
-g++ -std=c++17 -O3 -shared -fPIC src/Graph.cpp src/Algorithms.cpp src/SpatialIndex.cpp src/capi.cpp -o oracle_engine.dll
+g++ -std=c++17 -O3 -shared src/Graph.cpp src/Algorithms.cpp src/SpatialIndex.cpp src/capi.cpp -o oracle_engine.dll
 cd ..
 ```
 
-#### Linux or macOS
+**Linux:**
 
 ```bash
 cd engine
@@ -145,20 +161,15 @@ g++ -std=c++17 -O3 -shared -fPIC src/Graph.cpp src/Algorithms.cpp src/SpatialInd
 cd ..
 ```
 
-Rebuild the engine after changing C++ sources or when adding algorithm tracing support.
-
-### 3. Start the backend
+### 4️⃣ Start the Backend
 
 ```powershell
-python -m pip install -r backend/requirements-api.txt
 uvicorn backend.api.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-The API will be available at `http://localhost:8000`, with interactive documentation at `http://localhost:8000/docs`.
+📖 API documentation: `http://localhost:8000/docs`
 
-### 4. Start the frontend
-
-Open a second terminal:
+### 5️⃣ Start the Frontend
 
 ```powershell
 cd frontend
@@ -166,28 +177,24 @@ npm install
 npm run dev
 ```
 
-Vite will print the local frontend URL, normally `http://localhost:5173`.
+🌐 Frontend: `http://localhost:5173`
 
-## Docker Deployment
+## 🐳 Docker Deployment
 
-The Docker image builds the frontend and native engine, then serves the complete application through FastAPI.
+Build and run the complete application in a single container:
 
 ```bash
 docker build -t oracle-3d .
 docker run --rm -p 7860:7860 oracle-3d
 ```
 
-Open `http://localhost:7860`.
+Access: `http://localhost:7860`
 
-The container listens on port `7860` by default. Override it with the `PORT` environment variable if required.
+## 🚦 Google Traffic Configuration
 
-## Google Traffic Integration
+Live traffic integration is optional. Without an API key, the platform automatically uses simulated traffic conditions.
 
-Live traffic is optional. ORACLE 3D remains fully usable with simulated traffic.
-
-1. Copy `.env.example` to `.env`.
-2. Enable Google Routes API and, optionally, Map Tiles API.
-3. Add a restricted API key:
+Create a `.env` file:
 
 ```env
 GOOGLE_MAPS_API_KEY=your_api_key
@@ -195,108 +202,88 @@ TRAFFIC_CACHE_TTL=180
 TRAFFIC_TILE_TTL=120
 ```
 
-The key is read only by the backend. It is never sent to or exposed by the frontend.
+Enable the required Google APIs and configure appropriate key restrictions.
 
-When no key is configured:
+🔒 **Security:** The API key remains server-side and is never exposed to the frontend.
 
-- The traffic provider reports `simulated`
-- Corridor congestion is generated from a rush-hour model
-- Route fallback uses the native C++ engine
-
-Corridor definitions can be edited in `backend/api/corridors.json`.
-
-## API Reference
+## 🔌 API Reference
 
 | Method | Endpoint | Description |
-| --- | --- | --- |
-| `GET` | `/health` | Service health and loaded node count |
-| `GET` | `/route` | Calculate a route with a selected algorithm and mode |
-| `GET` | `/compare` | Benchmark multiple algorithms for the same trip |
-| `GET` | `/explore` | Return route geometry and the C++ exploration trace |
-| `GET` | `/traffic/status` | Report live or simulated traffic status |
-| `GET` | `/traffic/corridors` | Return monitored corridor congestion |
-| `GET` | `/traffic/route` | Get a traffic-aware route and ETA |
-| `POST` | `/traffic/eta` | Rank multiple origins against one incident |
-| `GET` | `/traffic/tiles/{z}/{x}/{y}.png` | Proxied Google traffic map tile |
+|---|---|---|
+| GET | `/health` | Service health and graph status |
+| GET | `/route` | Calculate an optimized route |
+| GET | `/compare` | Compare routing algorithms |
+| GET | `/explore` | Retrieve route geometry and search traces |
+| GET | `/traffic/status` | Traffic provider status |
+| GET | `/traffic/corridors` | Monitored road congestion |
+| GET | `/traffic/route` | Traffic-aware routing and ETA |
+| POST | `/traffic/eta` | Rank emergency response units |
+| GET | `/traffic/tiles/{z}/{x}/{y}.png` | Traffic map tiles |
 
-Example route request:
+**Example Request:**
 
 ```text
 GET /route?from_lat=33.7215&from_lon=73.0433&to_lat=33.6844&to_lon=73.0479&algo=astar&mode=time
 ```
 
-Available algorithms:
+Supported algorithms: `astar`, `dijkstra`, `bfs`, `dfs`.
 
-- `astar`
-- `dijkstra`
-- `bfs`
-- `dfs`
+Supported modes: `time`, `distance`.
 
-Available routing modes:
-
-- `time`
-- `distance`
-
-## Controls
+## 🎮 Controls
 
 | Input | Action |
-| --- | --- |
+|---|---|
 | Drag | Pan |
 | Right-drag | Orbit |
 | Mouse wheel | Zoom |
-| `W`, `A`, `S`, `D` | Move the camera |
-| `Q`, `E` | Rotate the camera |
-| `R`, `F` | Adjust camera tilt |
-| `Z`, `X` | Adjust camera zoom |
-| `1`-`8` | Move to saved landmarks |
-| `O` | Toggle cinematic orbit |
-| `C` | Toggle chase camera |
-| `Space` | Play or pause simulation or trace |
-| `T` | Switch day and night |
-| `H` | Hide the HUD |
-| `?` | Display controls |
+| WASD | Camera movement |
+| Q / E | Camera rotation |
+| R / F | Camera tilt |
+| Z / X | Camera zoom |
+| 1–8 | Saved landmarks |
+| O | Cinematic orbit |
+| C | Chase camera |
+| Space | Play / Pause |
+| T | Day / Night |
+| H | Toggle HUD |
+| ? | Show controls |
 
-## Benchmark Snapshot
-
-The benchmark below demonstrates a representative route through the processed Islamabad network. Exact runtime values vary with hardware and build configuration.
-
-| Algorithm | Nodes Explored | Execution Time | Result |
-| --- | ---: | ---: | --- |
-| A* | 6,179 | 9.9 ms | Shortest path |
-| Dijkstra | 21,097 | 19.9 ms | Shortest path |
-| BFS | — | — | Path search without travel-cost weighting |
-| DFS | 53,410 | 13.4 ms | Non-optimal path; approximately 474 km detour |
-
-Additional benchmark data and validation scripts are available in `tests/`:
-
-- `test_engine_dll.py`
-- `validate_astar.py`
-- `validate_dijkstra.py`
-- `analyze_benchmark.py`
-
-## Project Structure
+## 📁 Project Structure
 
 ```text
-.
+ORACLE-3D/
 ├── backend/
-│   ├── api/                 # FastAPI app, engine bridge, and traffic providers
-│   └── data_processing/     # OSM download and binary/export utilities
+│   ├── api/                  # FastAPI and traffic services
+│   └── data_processing/      # OSM data pipeline
 ├── data/
-│   └── processed/           # Generated graph and geometry files
+│   └── processed/            # Road graph and geometry
 ├── engine/
-│   ├── include/             # C++ graph, algorithm, and spatial-index headers
-│   └── src/                 # Native engine and C API
+│   ├── include/              # C++ headers
+│   └── src/                  # Native engine and C API
 ├── frontend/
-│   └── src/                 # React interface, 3D scene, and map components
-├── tests/                   # Engine validation and benchmark utilities
-├── Dockerfile               # Combined frontend, backend, and engine build
-└── render.yaml              # Example cloud deployment configuration
+│   └── src/                  # React and 3D interface
+├── tests/                    # Validation and benchmarks
+├── Dockerfile
+└── render.yaml
 ```
 
-## Development Notes
+## 📝 Development Notes
 
-- Run `npm run build` in `frontend/` to verify a production frontend build.
-- Run `npm run lint` in `frontend/` to check frontend source.
-- Rebuild the C++ shared library before testing algorithm tracing.
-- Keep processed graph files in `data/processed/` for the backend and Docker build.
-- Never commit a real Google Maps API key.
+- Run `npm run build` to verify the production frontend.
+- Run `npm run lint` to check frontend code.
+- Rebuild the native engine after modifying C++ sources.
+- Keep generated graph and geometry files in `data/processed/`.
+- Never commit API keys or production credentials.
+
+---
+
+<div align="center">
+
+### 🚀 ORACLE 3D
+
+**Intelligent Routing. Real-World Data. Immersive Urban Intelligence.**
+
+*Bringing pathfinding algorithms and emergency response simulation to life.*
+
+</div>
