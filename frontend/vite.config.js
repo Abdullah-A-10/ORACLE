@@ -1,10 +1,8 @@
-// vite.config.js
-import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
-  optimizeDeps: {
-    exclude: ['maplibre-gl'],
-  },
+  optimizeDeps: { exclude: ["maplibre-gl"] },
+  build: { chunkSizeWarningLimit: 1500 },
 });

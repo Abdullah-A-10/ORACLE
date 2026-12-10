@@ -1,1187 +1,1037 @@
-import { useEffect, useRef, useState } from "react";
-import * as maplibregl from "maplibre-gl";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "maplibre-gl/dist/maplibre-gl.css";
+import "./App.css";
 
-const API = "http://127.0.0.1:8000";
-const EMPTY = { type: "FeatureCollection", features: [] };
+import { SceneController } from "./lib/scene";
+import { api } from "./lib/api";
+import { UNITS, SERVICE_PROFILES, LANDMARKS } from "./data/places";
+import { bounds as lineBounds, haversine, offset } from "./lib/geo";
+import { reverseLabel, CATALOG } from "./lib/geocode";
+import { VEHICLE_TYPES } from "./lib/vehicles";
 
-// Expanded Islamabad Emergency Fleet [lon, lat] — 6 units per category
-const UNITS = [
-  // 1. Hospitals & Ambulances (6)
-  { id: "h-shifa", type: "hospital", code: "AMB-01", name: "Shifa International Hospital", coords: [73.0672, 33.6748] },
-  { id: "h-pims", type: "hospital", code: "AMB-02", name: "PIMS Medical Complex (G-8/3)", coords: [73.0525, 33.7026] },
-  { id: "h-poly", type: "hospital", code: "AMB-03", name: "FG Polyclinic Hospital (G-6/2)", coords: [73.0748, 33.7138] },
-  { id: "h-krl", type: "hospital", code: "AMB-04", name: "KRL Hospital (G-9/1)", coords: [73.0352, 33.6884] },
-  { id: "h-cda", type: "hospital", code: "AMB-05", name: "CDA Capital Hospital (G-6/2)", coords: [73.0772, 33.7165] },
-  { id: "h-quaid", type: "hospital", code: "AMB-06", name: "Quaid-i-Azam Int. Hospital (Golra)", coords: [72.9896, 33.6664] },
+import TopBar from "./components/TopBar";
+import { ExplorePanel, RoutePanel, DispatchPanel } from "./components/ModePanels";
+import { ALGO_LABEL } from "./data/algos";
+import AlgoPanel from "./components/AlgoPanel";
+import { SimPanel, SimDashboard, VehicleCard } from "./components/Sim";
+import Icon from "./components/Icon";
+import PinEditor from "./components/PinEditor";
+import GlobalSearch from "./components/GlobalSearch";
+import { savedPlaces } from "./lib/saved";
+import { useSavedPlaces } from "./lib/useSaved";
+import TrafficPanel from "./components/TrafficPanel";
+import BuildingCard from "./components/BuildingCard";
+import { CameraDock, Readout, Minimap, BootScreen, KeyHelp, Toasts } from "./components/Hud";
 
-  // 2. Fire & Rescue Stations (6)
-  { id: "f-g7", type: "fire", code: "FIRE-01", name: "CDA Central Fire HQ (G-7/1)", coords: [73.0705, 33.7065] },
-  { id: "f-f10", type: "fire", code: "FIRE-02", name: "Fire & Rescue Station (F-10)", coords: [73.0145, 33.6945] },
-  { id: "f-i9", type: "fire", code: "FIRE-03", name: "Industrial Fire Station (I-9)", coords: [73.0565, 33.6635] },
-  { id: "f-f8", type: "fire", code: "FIRE-04", name: "Sector Fire Post (F-8)", coords: [73.0418, 33.7102] },
-  { id: "f-g11", type: "fire", code: "FIRE-05", name: "Western Fire Station (G-11)", coords: [73.0052, 33.6788] },
-  { id: "f-blue", type: "fire", code: "FIRE-06", name: "Jinnah Ave / Blue Area Post", coords: [73.0638, 33.7126] },
-
-  // 3. Police & Rescue 15 (6)
-  { id: "p-r15", type: "police", code: "POL-01", name: "Rescue 15 / Police HQ (G-8/4)", coords: [73.0586, 33.6997] },
-  { id: "p-f6", type: "police", code: "POL-02", name: "Margalla / F-6 Police Station", coords: [73.0776, 33.7291] },
-  { id: "p-g11", type: "police", code: "POL-03", name: "Ramna / G-11 Police Station", coords: [73.0055, 33.6785] },
-  { id: "p-f10", type: "police", code: "POL-04", name: "Shalimar / F-10 Police Station", coords: [73.0168, 33.6968] },
-  { id: "p-sabzi", type: "police", code: "POL-05", name: "Sabzi Mandi / I-10 Sector Unit", coords: [73.0341, 33.6681] },
-  { id: "p-aap", type: "police", code: "POL-06", name: "Secretariat / Constitution Ave Unit", coords: [73.0912, 33.7265] },
+const DEFAULT_OPTS = { terrain: true, labels: true, buildings: true, traffic: true, cars: true, googleTiles: false };
+const TRAFFIC_REFRESH_MS = 180_000;
+const ROUTE_PAD = (rightOpen) => ({ top: 110, bottom: 170, left: 400, right: rightOpen ? 430 : 110 });
+const FLEET_MIX = [
+  ["sedan", 0.32],
+  ["suv", 0.18],
+  ["taxi", 0.18],
+  ["motorcycle", 0.14],
+  ["bus", 0.09],
+  ["truck", 0.09],
 ];
-
-// Separate visual & operational profiles per category
-const SERVICE_PROFILES = {
-  hospital: {
-    key: "hospital",
-    title: "Medical / Ambulance",
-    badge: "EMS",
-    emoji: "🚑",
-    color: "#2563eb",
-    routeColor: "#2563eb",
-    glowColor: "#60a5fa",
-    ringColor: "#3b82f6",
-    bgSoft: "rgba(37, 99, 235, 0.10)",
-    unitLabel: "Ambulance",
-    speedFactor: 1.0,
-  },
-  fire: {
-    key: "fire",
-    title: "Fire & Rescue",
-    badge: "FIRE",
-    emoji: "🚒",
-    color: "#ea580c",
-    routeColor: "#ea580c",
-    glowColor: "#fb923c",
-    ringColor: "#f97316",
-    bgSoft: "rgba(234, 88, 12, 0.10)",
-    unitLabel: "Fire Truck",
-    speedFactor: 0.92,
-  },
-  police: {
-    key: "police",
-    title: "Police / Rescue 15",
-    badge: "LAW",
-    emoji: "🚓",
-    color: "#4f46e5",
-    routeColor: "#4f46e5",
-    glowColor: "#818cf8",
-    ringColor: "#6366f1",
-    bgSoft: "rgba(79, 70, 229, 0.10)",
-    unitLabel: "Patrol Unit",
-    speedFactor: 1.05,
-  },
+const pickType = () => {
+  let r = Math.random();
+  for (const [t, w] of FLEET_MIX) if ((r -= w) <= 0) return t;
+  return "sedan";
 };
-
-function interpolateLine(coords, t) {
-  if (!Array.isArray(coords) || coords.length === 0) return null;
-  if (coords.length === 1 || t <= 0) return coords[0];
-  if (t >= 1) return coords[coords.length - 1];
-
-  const segLengths = [];
-  let total = 0;
-  for (let i = 0; i < coords.length - 1; i++) {
-    const dx = coords[i + 1][0] - coords[i][0];
-    const dy = coords[i + 1][1] - coords[i][1];
-    const len = Math.hypot(dx, dy);
-    segLengths.push(len);
-    total += len;
-  }
-
-  if (total === 0) return coords[0];
-  const target = t * total;
-  let acc = 0;
-
-  for (let i = 0; i < segLengths.length; i++) {
-    const len = segLengths[i];
-    if (acc + len >= target) {
-      const localT = len === 0 ? 0 : (target - acc) / len;
-      return [
-        coords[i][0] + (coords[i + 1][0] - coords[i][0]) * localT,
-        coords[i][1] + (coords[i + 1][1] - coords[i][1]) * localT,
-      ];
-    }
-    acc += len;
-  }
-
-  return coords[coords.length - 1];
-}
 
 export default function App() {
   const mapDiv = useRef(null);
-  const map = useRef(null);
-  const markers = useRef([]);
-  const movingMarker = useRef(null);
-  const animFrame = useRef(null);
-  const pulseFrame = useRef(null);
+  const sceneRef = useRef(null);
+  const [sceneObj, setSceneObj] = useState(null);
 
-  const [appMode, setAppMode] = useState("route"); // "route" | "dispatch"
-  const [dispatchCategory, setDispatchCategory] = useState("hospital"); // "hospital" | "fire" | "police"
-  const [visibleTypes, setVisibleTypes] = useState({
-    hospital: true,
-    fire: true,
-    police: true,
-  });
+  // ---------------------------------------------------------------- world state
+  const [theme, setTheme] = useState("night");
+  const [opts, setOpts] = useState(DEFAULT_OPTS);
+  const [mode, setMode] = useState("explore");
+  const [ready, setReady] = useState(false);
+  const [booted, setBooted] = useState(false);
+  const [boot, setBoot] = useState({ engine: "pending", map: "pending", traffic: "pending" });
+  const [camera, setCamera] = useState({ zoom: 10.6, pitch: 0, bearing: 0 });
+  const [cursor, setCursor] = useState(null);
+  const [orbit, setOrbit] = useState(false);
+  const [chase, setChase] = useState(false);
+  const [hudHidden, setHudHidden] = useState(false);
+  const [showKeys, setShowKeys] = useState(false);
+  const [toasts, setToasts] = useState([]);
+  const [engineInfo, setEngineInfo] = useState(null);
 
-  const appModeRef = useRef(appMode);
-  appModeRef.current = appMode;
+  const [panelOpen, setPanelOpen] = useState(true);
 
-  const dispatchCategoryRef = useRef(dispatchCategory);
-  dispatchCategoryRef.current = dispatchCategory;
-
-  const [points, setPoints] = useState([]);
+  // route + algorithm modes share the same start / destination
+  const [points, setPoints] = useState([null, null]);
+  const [labels, setLabels] = useState(["", ""]);
+  const [picking, setPicking] = useState(null);
   const [algo, setAlgo] = useState("astar");
-  const [mode, setMode] = useState("time");
-  const [route, setRoute] = useState(null);
+  const [optimize, setOptimize] = useState("time");
+  const [routes, setRoutes] = useState([]);
+  const [routeIdx, setRouteIdx] = useState(0);
+  const [routeLoading, setRouteLoading] = useState(false);
+  const [turns, setTurns] = useState(0);
   const [compare, setCompare] = useState([]);
-  const [error, setError] = useState("");
-  const [is3D, setIs3D] = useState(true);
-  const [dispatchInfo, setDispatchInfo] = useState(null);
-  const [simProgress, setSimProgress] = useState(0);
+  const route = routes[routeIdx] || null;
 
-  const stopMovingAnimation = () => {
-    if (animFrame.current) {
-      cancelAnimationFrame(animFrame.current);
-      animFrame.current = null;
-    }
-    if (movingMarker.current) {
-      movingMarker.current.remove();
-      movingMarker.current = null;
-    }
-    setSimProgress(0);
-  };
+  // algorithm visualiser
+  const [viz, setViz] = useState(null);
+  const [vizState, setVizState] = useState(null);
+  const [vizLoading, setVizLoading] = useState(false);
 
-  // Create 3D map once
+  // simulation
+  const [simSnap, setSimSnap] = useState(null);
+  const [newType, setNewType] = useState("sedan");
+  const [globalKmh, setGlobalKmh] = useState(50);
+  const [spawning, setSpawning] = useState(false);
+  const [simPending, setSimPending] = useState(null);
+  const [simDisplay, setSimDisplay] = useState({ vehicles: true, routes: true });
+  const [dashOpen, setDashOpen] = useState(true);
+  const [live, setLive] = useState(null);
+  const [liveState, setLiveState] = useState("idle");
+  const [showLive, setShowLive] = useState(true);
+
+  // dispatch mode
+  const [category, setCategory] = useState("hospital");
+  const [visibleTypes, setVisibleTypes] = useState({ hospital: true, fire: true, police: true });
+  const [dispatch, setDispatch] = useState(null);
+  const [progress, setProgress] = useState(0);
+
+  // explore
+  const [building, setBuilding] = useState(null);
+  const saved = useSavedPlaces();
+  const [pinEditor, setPinEditor] = useState(null);
+  const [pinPicking, setPinPicking] = useState(false);
+  const [searchResult, setSearchResult] = useState(null);
+
+  // traffic
+  const [trafficStatus, setTrafficStatus] = useState(null);
+  const [traffic, setTraffic] = useState(null);
+  const [trafficLoading, setTrafficLoading] = useState(false);
+  const [trafficError, setTrafficError] = useState("");
+  const [focusCorridor, setFocusCorridor] = useState(null);
+  const [trafficOpen, setTrafficOpen] = useState(true);
+
+  const toast = useCallback((text, kind = "error") => {
+    const id = Math.random().toString(36).slice(2);
+    setToasts((t) => [...t.slice(-3), { id, text, kind }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 5200);
+  }, []);
+
+  // refs for callbacks that the scene calls
+  const modeRef = useRef(mode);
   useEffect(() => {
-    const m = new maplibregl.Map({
-      container: mapDiv.current,
-      style: "https://tiles.openfreemap.org/styles/liberty",
-      center: [73.055, 33.692],
-      zoom: 12.5,
-      pitch: 55,
-      bearing: -15,
-      maxPitch: 85,
-      antialias: true,
+    modeRef.current = mode;
+  }, [mode]);
+  const handlers = useRef({});
+
+  // ---------------------------------------------------------------- scene lifecycle
+  useEffect(() => {
+    const scene = new SceneController(mapDiv.current, {
+      theme: "night",
+      callbacks: {
+        onReady: () => {
+          setSceneObj(scene);
+          setReady(true);
+          setBoot((b) => ({ ...b, map: "ok" }));
+        },
+        onLoadError: () => setBoot((b) => (b.map === "pending" ? { ...b, map: "warn" } : b)),
+        onCamera: setCamera,
+        onCursor: setCursor,
+        onBuilding: (info) => setBuilding(info),
+        onMapClick: (pt) => handlers.current.mapClick?.(pt),
+        onStation: (u) => handlers.current.station?.(u),
+        onOrbit: setOrbit,
+        onChase: setChase,
+        onVehicle: (p) => setProgress(p),
+        onSim: (snap) => setSimSnap(snap),
+        onAlgo: (st) => setVizState(st),
+        onContextPin: (x) => handlers.current.contextPin?.(x),
+        onSavedClick: (p, pt) => setPinEditor({ mode: "edit", place: p, coords: p.coords, point: pt }),
+      },
     });
+    sceneRef.current = scene;
+    window.__oracle = scene; // handy for debugging in devtools
+    return () => scene.destroy();
+  }, []);
 
-    m.addControl(
-      new maplibregl.NavigationControl({ visualizePitch: true }),
-      "top-right"
-    );
-
-    m.on("load", () => {
-      // 1. 3D Terrain
-      m.addSource("terrain-dem", {
-        type: "raster-dem",
-        tiles: [
-          "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
-        ],
-        encoding: "terrarium",
-        tileSize: 256,
-        maxzoom: 15,
-      });
-      m.setTerrain({ source: "terrain-dem", exaggeration: 1.3 });
-
-      // 2. Sky dome
-      if (m.setSky) {
-        m.setSky({
-          "sky-color": "#7dd3fc",
-          "sky-horizon-blend": 0.5,
-          "horizon-color": "#f0f9ff",
-          "horizon-fog-blend": 0.7,
-          "fog-color": "#e2e8f0",
-          "fog-ground-blend": 0.4,
+  // engine health + traffic provider — polled, so the badges recover when the backend comes up later
+  const [backendUp, setBackendUp] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    const check = () => {
+      api
+        .health()
+        .then((h) => {
+          if (!alive) return;
+          setEngineInfo(h);
+          setBackendUp(true);
+          setBoot((b) => ({ ...b, engine: "ok" }));
+        })
+        .catch(() => {
+          if (!alive) return;
+          setEngineInfo(null);
+          setBackendUp(false);
+          setBoot((b) => ({ ...b, engine: "fail" }));
         });
-      }
-
-      const layers = m.getStyle().layers;
-      const labelLayerId = layers.find(
-        (l) => l.type === "symbol" && l.layout && l.layout["text-field"]
-      )?.id;
-
-      // 3. 3D Extruded Buildings
-      if (m.getSource("openmaptiles")) {
-        if (m.getLayer("building")) {
-          m.setLayoutProperty("building", "visibility", "none");
-        }
-
-        m.addLayer(
-          {
-            id: "3d-buildings",
-            source: "openmaptiles",
-            "source-layer": "building",
-            type: "fill-extrusion",
-            minzoom: 13,
-            paint: {
-              "fill-extrusion-color": [
-                "interpolate",
-                ["linear"],
-                ["coalesce", ["get", "render_height"], 10],
-                0, "#e2e8f0",
-                30, "#cbd5e1",
-                80, "#94a3b8",
-              ],
-              "fill-extrusion-height": [
-                "interpolate",
-                ["linear"],
-                ["zoom"],
-                13, 0,
-                13.5, ["coalesce", ["get", "render_height"], 10],
-              ],
-              "fill-extrusion-base": [
-                "interpolate",
-                ["linear"],
-                ["zoom"],
-                13, 0,
-                13.5, ["coalesce", ["get", "render_min_height"], 0],
-              ],
-              "fill-extrusion-opacity": 0.88,
-            },
-          },
-          labelLayerId
-        );
-      }
-
-      // 4. Panic Ring Source & Layers (Outer wave + Inner core)
-      m.addSource("panic-ring", { type: "geojson", data: EMPTY });
-
-      m.addLayer(
-        {
-          id: "panic-ring-outer",
-          type: "circle",
-          source: "panic-ring",
-          paint: {
-            "circle-radius": ["coalesce", ["get", "outerRadius"], 24],
-            "circle-color": ["coalesce", ["get", "ringColor"], "#ef4444"],
-            "circle-opacity": ["coalesce", ["get", "outerOpacity"], 0.25],
-            "circle-stroke-width": 2.5,
-            "circle-stroke-color": ["coalesce", ["get", "ringColor"], "#ef4444"],
-            "circle-stroke-opacity": ["coalesce", ["get", "strokeOpacity"], 0.85],
-          },
-        },
-        labelLayerId
-      );
-
-      m.addLayer(
-        {
-          id: "panic-ring-core",
-          type: "circle",
-          source: "panic-ring",
-          paint: {
-            "circle-radius": 8,
-            "circle-color": ["coalesce", ["get", "ringColor"], "#ef4444"],
-            "circle-opacity": 0.95,
-            "circle-stroke-width": 3,
-            "circle-stroke-color": "#ffffff",
-          },
-        },
-        labelLayerId
-      );
-
-      // 5. Route Source & Dual Glow + Line Layers
-      m.addSource("route", { type: "geojson", data: EMPTY });
-
-      m.addLayer(
-        {
-          id: "route-glow",
-          type: "line",
-          source: "route",
-          layout: { "line-join": "round", "line-cap": "round" },
-          paint: {
-            "line-color": ["coalesce", ["get", "glowColor"], "#60a5fa"],
-            "line-width": 13,
-            "line-opacity": 0.42,
-            "line-blur": 4,
-          },
-        },
-        labelLayerId
-      );
-
-      m.addLayer(
-        {
-          id: "route-line",
-          type: "line",
-          source: "route",
-          layout: { "line-join": "round", "line-cap": "round" },
-          paint: {
-            "line-color": ["coalesce", ["get", "routeColor"], "#2563eb"],
-            "line-width": 5,
-          },
-        },
-        labelLayerId
-      );
-    });
-
-    m.on("click", (e) => {
-      const pt = [e.lngLat.lng, e.lngLat.lat];
-      if (appModeRef.current === "route") {
-        setPoints((p) => (p.length >= 2 ? [pt] : [...p, pt]));
-      } else {
-        dispatchRef.current(pt);
-      }
-    });
-
-    map.current = m;
+      api
+        .trafficStatus()
+        .then((st) => {
+          if (!alive) return;
+          setTrafficStatus(st);
+          setBoot((b) => ({ ...b, traffic: st.provider === "google" ? "ok" : "warn" }));
+        })
+        .catch(() => {
+          if (!alive) return;
+          setTrafficStatus(null);
+          setBoot((b) => ({ ...b, traffic: "fail" }));
+        });
+    };
+    check();
+    const id = setInterval(check, 8000);
     return () => {
-      stopMovingAnimation();
-      if (pulseFrame.current) cancelAnimationFrame(pulseFrame.current);
-      m.remove();
+      alive = false;
+      clearInterval(id);
     };
   }, []);
 
-  // Pulsing Panic Ring loop whenever an incident is active
+  // leave the boot screen when the map is up (or after a grace period)
   useEffect(() => {
-    const m = map.current;
-    if (!m) return;
+    if (booted) return;
+    const settled = boot.map !== "pending" && boot.engine !== "pending" && boot.traffic !== "pending";
+    const t = setTimeout(() => setBooted(true), settled ? 900 : 9000);
+    return () => clearTimeout(t);
+  }, [boot, booted]);
 
-    const activeCoords =
-      appMode === "dispatch" && dispatchInfo?.incidentCoords
-        ? dispatchInfo.incidentCoords
-        : null;
-
-    if (!activeCoords) {
-      if (pulseFrame.current) {
-        cancelAnimationFrame(pulseFrame.current);
-        pulseFrame.current = null;
-      }
-      if (m.getSource("panic-ring")) {
-        m.getSource("panic-ring").setData(EMPTY);
-      }
-      return;
-    }
-
-    const profile =
-      SERVICE_PROFILES[dispatchInfo?.winner?.type] ||
-      SERVICE_PROFILES[dispatchCategory] ||
-      SERVICE_PROFILES.hospital;
-
-    const start = performance.now();
-
-    const tick = (now) => {
-      const elapsed = ((now - start) % 1600) / 1600; // 1.6s pulse cycle
-      const outerRadius = 12 + elapsed * 38;
-      const outerOpacity = (1 - elapsed) * 0.35;
-      const strokeOpacity = (1 - elapsed) * 0.9;
-
-      if (m.getSource("panic-ring")) {
-        m.getSource("panic-ring").setData({
-          type: "FeatureCollection",
-          features: [
-            {
-              type: "Feature",
-              geometry: { type: "Point", coordinates: activeCoords },
-              properties: {
-                outerRadius,
-                outerOpacity,
-                strokeOpacity,
-                ringColor: profile.ringColor,
-              },
-            },
-          ],
-        });
-      }
-
-      pulseFrame.current = requestAnimationFrame(tick);
-    };
-
-    pulseFrame.current = requestAnimationFrame(tick);
-    return () => {
-      if (pulseFrame.current) {
-        cancelAnimationFrame(pulseFrame.current);
-        pulseFrame.current = null;
-      }
-    };
-  }, [appMode, dispatchInfo, dispatchCategory]);
-
-  // Animate responding vehicle along the route in Dispatch Mode
   useEffect(() => {
-    stopMovingAnimation();
+    if (booted && ready) sceneRef.current?.intro(LANDMARKS[0]);
+  }, [booted, ready]);
 
-    const m = map.current;
-    const coords = route?.geometry?.coordinates;
-    if (!m || !route?.isDispatch || !Array.isArray(coords) || coords.length < 2) {
-      return;
-    }
+  // ---------------------------------------------------------------- scene sync
+  useEffect(() => {
+    if (ready) sceneRef.current.setTheme(theme);
+  }, [theme, ready]);
 
-    const profile =
-      SERVICE_PROFILES[route.type] ||
-      SERVICE_PROFILES[dispatchCategory] ||
-      SERVICE_PROFILES.hospital;
+  useEffect(() => {
+    if (ready) sceneRef.current.setSaved(saved);
+  }, [ready, saved]);
 
-    const el = document.createElement("div");
-    el.style.width = "34px";
-    el.style.height = "34px";
-    el.style.borderRadius = "999px";
-    el.style.background = "#ffffff";
-    el.style.border = `3px solid ${profile.color}`;
-    el.style.boxShadow = `0 0 16px ${profile.color}, 0 4px 10px rgba(0,0,0,0.28)`;
-    el.style.display = "flex";
-    el.style.alignItems = "center";
-    el.style.justifyContent = "center";
-    el.style.fontSize = "17px";
-    el.textContent = profile.emoji;
+  useEffect(() => {
+    if (!ready) return;
+    for (const [k, v] of Object.entries(opts)) sceneRef.current.setOption(k, v);
+  }, [opts, ready]);
 
-    const mk = new maplibregl.Marker({
-      element: el,
-      pitchAlignment: "viewport",
-      rotationAlignment: "viewport",
-    })
-      .setLngLat(coords[0])
-      .addTo(m);
+  useEffect(() => {
+    if (ready) sceneRef.current.setMode(mode);
+  }, [mode, ready]);
 
-    movingMarker.current = mk;
+  useEffect(() => {
+    if (ready) sceneRef.current.setOrbit(orbit);
+  }, [orbit, ready]);
 
-    // Smooth visual trip duration (~5.5 seconds for demo clarity)
-    const durationMs = 5500;
-    const startTime = performance.now();
+  useEffect(() => {
+    if (ready) sceneRef.current.setChase(chase);
+  }, [chase, ready]);
 
-    const step = (now) => {
-      const rawT = Math.min((now - startTime) / durationMs, 1);
-      // Slight ease-in-out
-      const easedT =
-        rawT < 0.5 ? 2 * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 2) / 2;
+  useEffect(() => {
+    if (!ready) return;
+    sceneRef.current.setStations(UNITS, SERVICE_PROFILES, visibleTypes, dispatch?.winner?.id);
+  }, [ready, visibleTypes, dispatch?.winner?.id]);
 
-      const pos = interpolateLine(coords, easedT);
-      if (pos && movingMarker.current) {
-        movingMarker.current.setLngLat(pos);
+  useEffect(() => {
+    if (!ready) return;
+    if ((mode === "explore" || mode === "sim" || mode === "dispatch") && searchResult) return sceneRef.current.setPoints([searchResult.coords], "search");
+    const pins = mode === "route" || mode === "algo" ? points : mode === "sim" && simPending ? [simPending.coords] : [];
+    sceneRef.current.setPoints(pins);
+  }, [ready, points, mode, simPending, searchResult]);
+
+  useEffect(() => {
+    if (!ready) return;
+    sceneRef.current.setTraffic(opts.traffic ? traffic : null, focusCorridor);
+  }, [ready, traffic, focusCorridor, opts.traffic]);
+
+  useEffect(() => {
+    if (ready) sceneRef.current.setLiveRoute(showLive && mode === "route" ? live : null);
+  }, [ready, live, showLive, mode]);
+
+  // ---------------------------------------------------------------- traffic feed
+  const loadTraffic = useCallback(
+    async (refresh = false) => {
+      setTrafficLoading(true);
+      try {
+        const d = await api.corridors(refresh);
+        setTraffic(d);
+        setTrafficError(d.corridors.length ? "" : d.error || "No corridor data returned.");
+      } catch (e) {
+        setTrafficError(e.message);
+      } finally {
+        setTrafficLoading(false);
       }
-      setSimProgress(Math.round(rawT * 100));
+    },
+    []
+  );
 
-      if (rawT < 1) {
-        animFrame.current = requestAnimationFrame(step);
-      } else {
-        animFrame.current = null;
-      }
-    };
-
-    animFrame.current = requestAnimationFrame(step);
-
+  useEffect(() => {
+    if (!opts.traffic) return;
+    const first = setTimeout(() => loadTraffic(false), 0);
+    const id = setInterval(() => loadTraffic(false), TRAFFIC_REFRESH_MS);
     return () => {
-      stopMovingAnimation();
+      clearTimeout(first);
+      clearInterval(id);
     };
-  }, [route, dispatchCategory]);
+  }, [opts.traffic, loadTraffic, backendUp]);
 
-  const handleDispatchIncident = async (incidentCoords) => {
-    stopMovingAnimation();
-    setPoints([]);
-    setRoute(null);
-    setCompare([]);
-    setError("");
-
-    const activeCat = dispatchCategoryRef.current;
-    const profile = SERVICE_PROFILES[activeCat] || SERVICE_PROFILES.hospital;
-    const fleet = UNITS.filter((u) => u.type === activeCat);
-
-    setDispatchInfo({
-      loading: true,
-      category: activeCat,
-      incidentCoords,
-      candidates: [],
-      winner: null,
-    });
-
-    if (map.current?.getSource("route")) {
-      map.current.getSource("route").setData(EMPTY);
-    }
-
-    try {
-      const promises = fleet.map(async (u) => {
-        const q = `from_lat=${u.coords[1]}&from_lon=${u.coords[0]}&to_lat=${incidentCoords[1]}&to_lon=${incidentCoords[0]}`;
-        const res = await fetch(`${API}/route?${q}&algo=astar&mode=time`);
-        if (!res.ok) return { ...u, found: false };
-        const data = await res.json();
-        const found =
-          Boolean(data?.geometry?.coordinates?.length) &&
-          typeof data?.time_min === "number";
-
-        // Apply category-specific dispatch priority/speed adjustment if needed
-        const adjustedTime = found
-          ? Number((data.time_min / profile.speedFactor).toFixed(2))
-          : null;
-
-        return {
-          ...u,
-          found,
-          ...data,
-          raw_time_min: data.time_min,
-          time_min: adjustedTime ?? data.time_min,
-        };
-      });
-
-      const results = await Promise.all(promises);
-      const valid = results
-        .filter((r) => r.found && typeof r.time_min === "number")
-        .sort((a, b) => a.time_min - b.time_min);
-
-      if (valid.length === 0) {
-        setDispatchInfo(null);
-        setError(`No reachable ${profile.unitLabel} found for that location.`);
-        return;
-      }
-
-      const best = valid[0];
-
-      setDispatchInfo({
-        loading: false,
-        category: activeCat,
-        incidentCoords,
-        winner: best,
-        candidates: valid,
-      });
-
-      setRoute({
-        ...best,
-        isDispatch: true,
-        type: activeCat,
-        routeColor: profile.routeColor,
-        glowColor: profile.glowColor,
-      });
-    } catch (err) {
-      console.error(err);
-      setDispatchInfo(null);
-      setError("Error contacting dispatch API.");
-    }
+  const focusOnCorridor = (c) => {
+    if (!c) return setFocusCorridor(null);
+    setFocusCorridor(c.id);
+    const b = lineBounds(c.coordinates);
+    sceneRef.current.map.fitBounds(b, { padding: { top: 120, bottom: 160, left: 380, right: 420 }, pitch: 60, bearing: camera.bearing, duration: 1500, essential: true });
   };
 
-  const dispatchRef = useRef(handleDispatchIncident);
-  dispatchRef.current = handleDispatchIncident;
-
-  const toggle3D = () => {
-    if (!map.current) return;
-    const next = !is3D;
-    setIs3D(next);
-    map.current.easeTo({
-      pitch: next ? 55 : 0,
-      bearing: next ? -15 : 0,
-      duration: 800,
+  // ---------------------------------------------------------------- shared start / destination
+  const setPlace = useCallback((i, place) => {
+    setPoints((p) => {
+      const n = [...p];
+      n[i] = place.coords;
+      return n;
     });
-    map.current.setTerrain(
-      next ? { source: "terrain-dem", exaggeration: 1.3 } : null
-    );
-  };
-
-  // Sync static markers (service units + route start/end)
-  useEffect(() => {
-    if (!map.current) return;
-    markers.current.forEach((mk) => mk.remove());
-    markers.current = [];
-
-    UNITS.forEach((u) => {
-      if (!visibleTypes[u.type]) return;
-      const profile = SERVICE_PROFILES[u.type];
-      const isWinner = dispatchInfo?.winner?.id === u.id;
-
-      const el = document.createElement("div");
-      el.style.width = isWinner ? "32px" : "25px";
-      el.style.height = isWinner ? "32px" : "25px";
-      el.style.borderRadius = "999px";
-      el.style.background = isWinner ? "#ffffff" : profile.color;
-      el.style.border = isWinner
-        ? `3px solid ${profile.color}`
-        : "2px solid #ffffff";
-      el.style.boxShadow = isWinner
-        ? `0 0 14px ${profile.color}`
-        : "0 2px 6px rgba(15, 23, 42, 0.35)";
-      el.style.display = "flex";
-      el.style.alignItems = "center";
-      el.style.justifyContent = "center";
-      el.style.fontSize = isWinner ? "15px" : "12px";
-      el.style.cursor = "pointer";
-      el.textContent = profile.emoji;
-
-      markers.current.push(
-        new maplibregl.Marker({
-          element: el,
-          pitchAlignment: "viewport",
+    setLabels((l) => {
+      const n = [...l];
+      n[i] = place.label || `${place.coords[1].toFixed(4)}, ${place.coords[0].toFixed(4)}`;
+      return n;
+    });
+    if (!place.label) {
+      reverseLabel(place.coords).then((label) =>
+        setLabels((l) => {
+          const n = [...l];
+          n[i] = label;
+          return n;
         })
-          .setLngLat(u.coords)
-          .setPopup(
-            new maplibregl.Popup({ offset: 18 }).setHTML(
-              `<div style="font-family:system-ui,sans-serif;font-size:12px;">
-                <strong>${profile.emoji} ${u.code} · ${u.name}</strong><br/>
-                <span style="color:#475569;">Division: ${profile.title}</span>
-              </div>`
-            )
-          )
-          .addTo(map.current)
       );
+    }
+  }, []);
+
+  const resetRouteResults = useCallback(() => {
+    const scene = sceneRef.current;
+    scene?.stopVehicle();
+    scene?.setRoute(null);
+    scene?.setRouteAlts(null);
+    scene?.setTurns(null);
+    scene?.setLiveRoute(null);
+    setRoutes([]);
+    setRouteIdx(0);
+    setCompare([]);
+    setLive(null);
+    setLiveState("idle");
+    setTurns(0);
+  }, []);
+
+  const clearPlace = (i) => {
+    resetRouteResults();
+    setPoints((p) => p.map((x, k) => (k === i ? null : x)));
+    setLabels((l) => l.map((x, k) => (k === i ? "" : x)));
+  };
+  const swapPlaces = () => {
+    setPoints((p) => [p[1], p[0]]);
+    setLabels((l) => [l[1], l[0]]);
+  };
+  const pickOnMap = (i) => {
+    const scene = sceneRef.current;
+    if (picking === i) {
+      scene.setPickHandler(null);
+      return setPicking(null);
+    }
+    setPicking(i);
+    scene.setPickHandler((pt) => {
+      setPicking(null);
+      setPlace(i, { coords: pt });
     });
+  };
+  const places = { points, labels, onSet: setPlace, onClear: clearPlace, onSwap: swapPlaces, onPickOnMap: pickOnMap, picking };
 
-    if (appMode === "route") {
-      points.forEach((pt, i) => {
-        markers.current.push(
-          new maplibregl.Marker({
-            color: i === 0 ? "#16a34a" : "#dc2626",
-            pitchAlignment: "viewport",
-          })
-            .setLngLat(pt)
-            .addTo(map.current)
-        );
-      });
-    }
-  }, [points, dispatchInfo, appMode, visibleTypes]);
-
-  // Standard routing fetch
+  // ---------------------------------------------------------------- route mode
+  // primary route + real alternatives (other objective, BFS) + benchmark
   useEffect(() => {
-    if (appMode !== "route" || points.length < 2) {
-      if (appMode === "route") {
-        setRoute(null);
-        setCompare([]);
-      }
-      return;
-    }
-
     const [a, b] = points;
-    const q = `from_lat=${a[1]}&from_lon=${a[0]}&to_lat=${b[1]}&to_lon=${b[0]}`;
+    if (!ready || mode !== "route" || !a || !b) return;
     let cancelled = false;
-    setError("");
-
-    fetch(`${API}/route?${q}&algo=${algo}&mode=${mode}`)
-      .then(async (r) => {
-        if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
-        return r.json();
-      })
-      .then((data) => {
-        if (!cancelled) {
-          setRoute({
-            ...data,
-            isDispatch: false,
-            routeColor: "#2563eb",
-            glowColor: "#60a5fa",
-          });
-        }
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      setRouteLoading(true);
+      setLiveState("loading");
+    });
+    const other = optimize === "time" ? "distance" : "time";
+    const objective = (m) => (m === "time" ? "Fastest" : "Shortest");
+    Promise.all([
+      api.route(a, b, algo, optimize),
+      api.route(a, b, "astar", other).catch(() => null),
+      algo === "bfs" ? null : api.compare(a, b, optimize, { algos: "bfs", geometry: true }).catch(() => null),
+    ])
+      .then(([main, alt, bfs]) => {
+        if (cancelled) return;
+        const pack = (r, key, label, note, color) => ({
+          key,
+          label,
+          note,
+          color,
+          coords: r.geometry.coordinates,
+          time_min: r.time_min,
+          distance_km: r.distance_km,
+          explored: r.explored,
+          engine_ms: r.engine_ms,
+        });
+        const list = [pack(main, "main", `${ALGO_LABEL[algo]} · ${objective(optimize)}`, "Selected algorithm", "#c8ff2e")];
+        const same = (r) => Math.abs(r.distance_km - main.distance_km) < 0.02 && Math.abs(r.time_min - main.time_min) < 0.05;
+        if (alt && !same(alt)) list.push(pack(alt, "alt", `A* · ${objective(other)}`, `Optimised for ${other}`, "#4cc9f0"));
+        const bf = bfs?.[0];
+        if (bf?.geometry && !same(bf)) list.push(pack({ ...bf, geometry: bf.geometry }, "bfs", "BFS · fewest segments", "Ignores speed & length", "#9b7bff"));
+        setRoutes(list);
+        setRouteIdx(0);
+        sceneRef.current.fitLine(main.geometry.coordinates, ROUTE_PAD(trafficOpen));
       })
       .catch((e) => {
-        if (!cancelled) {
-          setRoute(null);
-          setError(e.message);
-        }
-      });
-
-    fetch(`${API}/compare?${q}&mode=${mode}`)
-      .then((r) => (r.ok ? r.json() : []))
-      .then((d) => {
-        if (!cancelled) setCompare(Array.isArray(d) ? d : []);
+        if (cancelled) return;
+        setRoutes([]);
+        toast(e.message);
       })
+      .finally(() => !cancelled && setRouteLoading(false));
+    api
+      .compare(a, b, optimize, { algos: "dijkstra,astar,bfs,dfs" })
+      .then((d) => !cancelled && setCompare(Array.isArray(d) ? d : []))
       .catch(() => {});
-
     return () => {
       cancelled = true;
     };
-  }, [points, algo, mode, appMode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [points, algo, optimize, mode, ready]);
 
-  // Draw route and fit camera bounds
+  // draw the selected route + alternatives
   useEffect(() => {
-    const src = map.current && map.current.getSource("route");
-    if (!src) return;
+    const scene = sceneRef.current;
+    if (!ready || mode !== "route") return;
+    const sel = routes[routeIdx];
+    if (!sel) {
+      scene.setRoute(null);
+      scene.setRouteAlts(null);
+      scene.setTurns(null);
+      return;
+    }
+    scene.setRoute(sel.coords, "#c8ff2e", "#8fbf00");
+    scene.setRouteAlts(routes.filter((_, i) => i !== routeIdx).map((r) => ({ coords: r.coords, color: r.color })));
+    setTurns(scene.setTurns(sel.coords));
+  }, [routes, routeIdx, mode, ready]);
 
-    const coords = route?.geometry?.coordinates;
-    if (route && Array.isArray(coords) && coords.length > 0) {
-      src.setData({
-        type: "Feature",
-        geometry: route.geometry,
-        properties: {
-          isDispatch: Boolean(route.isDispatch),
-          routeColor: route.routeColor || "#2563eb",
-          glowColor: route.glowColor || "#60a5fa",
-        },
+  // live traffic ETA for the same trip (only when the points change)
+  useEffect(() => {
+    const [a, b] = points;
+    if (mode !== "route" || !a || !b) return;
+    let cancelled = false;
+    api
+      .trafficRoute(a, b)
+      .then((d) => {
+        if (cancelled) return;
+        setLive(d);
+        setLiveState("ok");
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setLive(null);
+        setLiveState(e.message);
       });
+    return () => {
+      cancelled = true;
+    };
+  }, [points, mode]);
 
-      const bounds = coords.reduce(
-        (bb, p) => bb.extend(p),
-        new maplibregl.LngLatBounds(coords[0], coords[0])
+  // ---------------------------------------------------------------- algorithm visualiser
+  const runViz = async () => {
+    const [a, b] = points;
+    if (!a || !b) return;
+    setVizLoading(true);
+    try {
+      const d = await api.explore(a, b, algo, optimize);
+      setViz(d);
+      const scene = sceneRef.current;
+      scene.algo.load(d);
+      const pts = [];
+      for (let i = 0; i < d.coords.length; i += 2) pts.push([d.coords[i], d.coords[i + 1]]);
+      if (pts.length > 1) scene.fitLine(pts, ROUTE_PAD(trafficOpen));
+      setTimeout(() => scene.algo.play(), 900);
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      setVizLoading(false);
+    }
+  };
+  // a new start/goal/algorithm makes the old trace stale
+  useEffect(() => {
+    sceneRef.current?.algo?.clear();
+    const id = requestAnimationFrame(() => setViz(null));
+    return () => cancelAnimationFrame(id);
+  }, [points, algo, optimize]);
+  const vizControls = {
+    play: () => sceneRef.current.algo.play(),
+    pause: () => sceneRef.current.algo.pause(),
+    next: () => sceneRef.current.algo.next(),
+    prev: () => sceneRef.current.algo.prev(),
+    reset: () => sceneRef.current.algo.reset(),
+    finish: () => sceneRef.current.algo.finish(),
+    seek: (n) => sceneRef.current.algo.seek(n),
+    setRate: (r) => sceneRef.current.algo.setRate(r),
+  };
+
+  // ---------------------------------------------------------------- simulation
+  const addVehicle = useCallback(
+    async (a, b, type, fromLabel, toLabel) => {
+      const r = await api.route(a, b, "astar", "time");
+      return sceneRef.current.sim.add(r.geometry.coordinates, {
+        type,
+        kmh: globalKmh,
+        from: fromLabel,
+        to: toLabel,
+        routeKm: r.distance_km,
+        routeMin: r.time_min,
+      });
+    },
+    [globalKmh]
+  );
+
+  const spawnFleet = async (n) => {
+    setSpawning(true);
+    const anchors = CATALOG.map((p) => ({ name: p.name, coords: p.coords }));
+    const jitter = (c) => offset(c, (Math.random() - 0.5) * 1100, (Math.random() - 0.5) * 1100);
+    const jobs = [];
+    let guard = 0;
+    while (jobs.length < n && guard++ < n * 20) {
+      const A = anchors[Math.floor(Math.random() * anchors.length)];
+      const B = anchors[Math.floor(Math.random() * anchors.length)];
+      const d = haversine(A.coords, B.coords);
+      if (A === B || d < 1500 || d > 11000) continue;
+      jobs.push([A, B]);
+    }
+    let ok = 0;
+    for (let i = 0; i < jobs.length; i += 4) {
+      const batch = jobs.slice(i, i + 4).map(([A, B]) =>
+        addVehicle(jitter(A.coords), jitter(B.coords), pickType(), A.name, B.name)
+          .then((id) => id && ok++)
+          .catch(() => {})
       );
+      await Promise.all(batch);
+    }
+    setSpawning(false);
+    if (ok < n) toast(`Added ${ok} of ${n} vehicles (some points were off the road network).`, ok ? "info" : "error");
+  };
 
-      map.current.fitBounds(bounds, {
-        padding: { top: 100, bottom: 100, left: 375, right: 100 },
-        maxZoom: 16,
-        pitch: is3D ? 55 : 0,
-        duration: 1200,
-      });
+  const simControls = {
+    setPlaying: (p) => sceneRef.current.sim.setPlaying(p),
+    setPlayback: (x) => sceneRef.current.sim.setPlayback(x),
+    setGlobalSpeed: (k) => sceneRef.current.sim.setGlobalSpeed(k),
+    restart: () => sceneRef.current.sim.restart(),
+    clear: () => sceneRef.current.sim.clear(),
+    resetCamera: () => sceneRef.current.flyTo(LANDMARKS[0]),
+    setLoop: (on) => sceneRef.current.sim.setLoop(on),
+    addOnRoute: () => {
+      if (!route) return;
+      sceneRef.current.sim.add(route.coords, { type: newType, kmh: globalKmh, from: labels[0] || "Start", to: labels[1] || "Destination", routeKm: route.distance_km, routeMin: route.time_min });
+    },
+    spawnFleet,
+    select: (id) => {
+      const sim = sceneRef.current.sim;
+      sim.select(id);
+      const v = sim.get(id);
+      if (v) sceneRef.current.map.easeTo({ center: v.marker.getLngLat(), zoom: Math.max(15, sceneRef.current.map.getZoom()), duration: 800 });
+    },
+    setVehicleSpeed: (id, k) => sceneRef.current.sim.setVehicleSpeed(id, k),
+    toggleVehiclePause: (id) => sceneRef.current.sim.toggleVehiclePause(id),
+    setFollow: (on) => sceneRef.current.sim.setFollow(on),
+    remove: (id) => sceneRef.current.sim.remove(id),
+  };
+  const setDisplay = (k, v) => {
+    if (k === "traffic") return setOpts((o) => ({ ...o, traffic: v }));
+    setSimDisplay((d) => ({ ...d, [k]: v }));
+    if (k === "vehicles") sceneRef.current.sim.setShowVehicles(v);
+    if (k === "routes") sceneRef.current.sim.setShowRoutes(v);
+  };
+  const selectedVehicle = simSnap?.vehicles?.find((v) => v.id === simSnap.selectedId) || null;
+
+  const previewDrive = () => {
+    if (!route) return;
+    const scene = sceneRef.current;
+    if (progress > 0 && progress < 1) {
+      scene.stopVehicle();
+      setProgress(0);
+      setChase(false);
+      return;
+    }
+    const mins = live?.duration_min ?? route.time_min;
+    setProgress(0.0001);
+    scene.startVehicle(route.coords, SERVICE_PROFILES.police, Math.min(40000, Math.max(14000, mins * 2200)), () => {});
+    setChase(true);
+  };
+
+  // ---------------------------------------------------------------- dispatch mode
+  const runDispatch = async (incident) => {
+    const scene = sceneRef.current;
+    const cat = category;
+    const profile = SERVICE_PROFILES[cat];
+    const fleet = UNITS.filter((u) => u.type === cat);
+    scene.stopVehicle();
+    scene.setRoute(null);
+    scene.setIncident(incident, profile.color);
+    setProgress(0);
+    setDispatch({ loading: true, category: cat, incident, candidates: [], winner: null });
+
+    const enginePromise = Promise.all(
+      fleet.map((u) =>
+        api
+          .route(u.coords, incident, "astar", "time")
+          .then((r) => ({ ...u, ...r, found: true }))
+          .catch(() => ({ ...u, found: false }))
+      )
+    );
+    const livePromise = api.eta(fleet.map((u) => u.coords), incident).catch((e) => ({ error: e.message }));
+    const [eng, liveEta] = await Promise.all([enginePromise, livePromise]);
+
+    const candidates = eng
+      .map((u, i) => {
+        const lv = liveEta?.results?.[i] || null;
+        const engineMin = u.found ? u.time_min / profile.speedFactor : null;
+        const liveMin = lv ? lv.duration_min / profile.speedFactor : null;
+        return { ...u, engine_min: engineMin, live: lv, eta_min: liveMin ?? engineMin };
+      })
+      .filter((c) => c.found && c.eta_min != null)
+      .sort((a, b) => a.eta_min - b.eta_min);
+
+    if (!candidates.length) {
+      setDispatch(null);
+      scene.setIncident(null);
+      toast(`No reachable ${profile.unitLabel.toLowerCase()} for that location.`);
+      return;
+    }
+    const winner = candidates[0];
+    setDispatch({
+      loading: false,
+      category: cat,
+      incident,
+      candidates,
+      winner,
+      liveSource: liveEta?.source,
+      liveError: liveEta?.error,
+      arrived: false,
+    });
+    scene.setRoute(winner.geometry.coordinates, profile.color, profile.glow);
+    scene.fitLine(winner.geometry.coordinates, { top: 120, bottom: 170, left: 400, right: trafficOpen ? 430 : 110 });
+    setTimeout(() => {
+      scene.startVehicle(winner.geometry.coordinates, profile, Math.min(20000, Math.max(7000, winner.eta_min * 850)), () =>
+        setDispatch((d) => (d ? { ...d, arrived: true } : d))
+      );
+    }, 1300);
+  };
+
+  // ---------------------------------------------------------------- click routing from the scene
+  // (refreshed after every render so the scene always calls the latest closures)
+  useEffect(() => {
+    handlers.current.mapClick = (pt) => {
+      const m = modeRef.current;
+      if (m === "route" || m === "algo") {
+        if (handlers.current.pendingDest) {
+          const dest = handlers.current.pendingDest;
+          handlers.current.pendingDest = null;
+          setPlace(0, { coords: pt });
+          setPlace(1, { coords: dest, label: "Selected building" });
+          return;
+        }
+        if (!points[0]) setPlace(0, { coords: pt });
+        else if (!points[1]) setPlace(1, { coords: pt });
+        else {
+          resetRouteResults();
+          setPoints([null, null]);
+          setLabels(["", ""]);
+          setPlace(0, { coords: pt });
+        }
+      } else if (m === "sim") {
+        if (!simPending) {
+          setSimPending({ coords: pt });
+        } else {
+          const a = simPending.coords;
+          setSimPending(null);
+          Promise.all([reverseLabel(a), reverseLabel(pt)]).then(([fa, fb]) =>
+            addVehicle(a, pt, newType, fa, fb).catch((e) => toast(e.message))
+          );
+        }
+      } else if (m === "dispatch") runDispatch(pt);
+    };
+    handlers.current.contextPin = ({ coords, point }) => setPinEditor({ mode: "new", coords, point });
+    handlers.current.station = (u) => {
+      const p = SERVICE_PROFILES[u.type];
+      sceneRef.current.flyTo({ center: u.coords, zoom: 16.4, pitch: 66, bearing: camera.bearing + 30 });
+      toast(`${p.badge} ${u.code} · ${u.name}`, "info");
+    };
+  });
+
+  // ---------------------------------------------------------------- mode switching
+  const clearAll = useCallback(() => {
+    const scene = sceneRef.current;
+    resetRouteResults();
+    scene?.setIncident(null);
+    scene?.setPickHandler(null);
+    setPoints([null, null]);
+    setLabels(["", ""]);
+    setPicking(null);
+    setDispatch(null);
+    setProgress(0);
+    setChase(false);
+    handlers.current.pendingDest = null;
+  }, [resetRouteResults]);
+
+  const switchMode = (m) => {
+    if (m === mode) return;
+    const scene = sceneRef.current;
+    scene?.stopVehicle();
+    scene?.setIncident(null);
+    scene?.setPickHandler(null);
+    setPicking(null);
+    setDispatch(null);
+    setProgress(0);
+    setChase(false);
+    setSimPending(null);
+    if (mode === "algo") scene?.algo?.clear();
+    if (m !== "route") {
+      scene?.setRoute(null);
+      scene?.setRouteAlts(null);
+      scene?.setTurns(null);
+      scene?.setLiveRoute(null);
+    }
+    if (m !== "explore") {
+      setBuilding(null);
+      scene?.selectBuilding(null);
+    }
+    setPanelOpen(true);
+    setMode(m);
+  };
+
+  // building card actions
+  const routeToBuilding = () => {
+    const c = building.center;
+    clearAll();
+    switchMode("route");
+    toast("Click a start point — destination set to the selected building.", "info");
+    // destination goes in once the start is clicked
+    handlers.current.pendingDest = c;
+  };
+  const dispatchToBuilding = () => {
+    const c = building.center;
+    clearAll();
+    switchMode("dispatch");
+    setTimeout(() => runDispatch(c), 50);
+  };
+
+  // ---------------------------------------------------------------- saved places
+  const projectPt = (c) => {
+    const p = sceneRef.current.map.project(c);
+    return [p.x, p.y];
+  };
+  const savePin = (name, note) => {
+    if (pinEditor.mode === "edit") {
+      savedPlaces.update(pinEditor.place.id, { name, note });
+      toast(`Updated “${name.trim()}”.`, "info");
     } else {
-      src.setData(EMPTY);
+      savedPlaces.add(name, pinEditor.coords, note);
+      toast(`Saved “${name.trim()}” — search it from any box.`, "info");
     }
-  }, [route, is3D]);
-
-  const resetAll = () => {
-    stopMovingAnimation();
-    setPoints([]);
-    setRoute(null);
-    setCompare([]);
-    setDispatchInfo(null);
-    setError("");
+    setPinEditor(null);
+  };
+  const routeToSaved = (p) => {
+    setPinEditor(null);
+    if (mode !== "route" && mode !== "algo") switchMode("route");
+    setPlace(1, { coords: p.coords, label: p.name });
+    if (!points[0]) toast(`Destination: ${p.name}. Now set a start point.`, "info");
+  };
+  const exploreSearch = {
+    result: searchResult,
+    pick: (place) => {
+      setSearchResult(place);
+      sceneRef.current.flyTo({ center: place.coords, zoom: 16.2, pitch: 58, bearing: camera.bearing });
+    },
+    clear: () => setSearchResult(null),
+    directions: () => {
+      const r = searchResult;
+      setSearchResult(null);
+      switchMode("route");
+      setPlace(1, { coords: r.coords, label: r.label });
+      toast(`Destination: ${r.label}. Now set a start point.`, "info");
+    },
+    save: () => setPinEditor({ mode: "new", coords: searchResult.coords, point: projectPt(searchResult.coords), name: searchResult.label }),
   };
 
-  const switchMode = (nextMode) => {
-    setAppMode(nextMode);
-    resetAll();
+  const savedActions = {
+    picking: pinPicking,
+    pin: () => {
+      const scene = sceneRef.current;
+      if (pinPicking) {
+        scene.setPickHandler(null);
+        return setPinPicking(false);
+      }
+      setPinPicking(true);
+      scene.setPickHandler((pt) => {
+        setPinPicking(false);
+        setPinEditor({ mode: "new", coords: pt, point: projectPt(pt) });
+      });
+    },
+    fly: (p) => sceneRef.current.flyTo({ center: p.coords, zoom: 16.6, pitch: 60, bearing: camera.bearing }),
+    route: routeToSaved,
+    edit: (p) => {
+      sceneRef.current.map.easeTo({ center: p.coords, duration: 600 });
+      setTimeout(() => setPinEditor({ mode: "edit", place: p, coords: p.coords, point: projectPt(p.coords) }), 650);
+    },
   };
 
-  const selectDispatchCategory = (cat) => {
-    setDispatchCategory(cat);
-    setVisibleTypes((prev) => ({ ...prev, [cat]: true }));
-    stopMovingAnimation();
-    setRoute(null);
-    setDispatchInfo(null);
-    setError("");
-    if (map.current?.getSource("route")) {
-      map.current.getSource("route").setData(EMPTY);
-    }
-  };
+  // ---------------------------------------------------------------- global shortcuts
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.target.closest?.("input, select, textarea")) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === "h") setHudHidden((v) => !v);
+      else if (k === "o") setOrbit((v) => !v);
+      else if (k === "c") setChase((v) => !v);
+      else if (k === "t") setTheme((v) => (v === "night" ? "day" : "night"));
+      else if (k === "?" || k === "/") setShowKeys((v) => !v);
+      else if (k === " ") {
+        const sc = sceneRef.current;
+        if (modeRef.current === "algo" && sc?.algo?.data) {
+          e.preventDefault();
+          sc.algo.playing ? sc.algo.pause() : sc.algo.play();
+        } else if (modeRef.current === "sim" && sc?.sim?.vehicles.length) {
+          e.preventDefault();
+          sc.sim.setPlaying(!sc.sim.playing);
+        }
+      }
+      else if (k === "escape") {
+        setShowKeys(false);
+        setBuilding(null);
+        sceneRef.current?.selectBuilding(null);
+        sceneRef.current?.sim?.select(null);
+        sceneRef.current?.setPickHandler(null);
+        setPicking(null);
+        setPinPicking(false);
+        setPinEditor(null);
+      } else if (/^[1-8]$/.test(k)) {
+        const lm = LANDMARKS[Number(k) - 1];
+        if (lm) sceneRef.current?.flyTo(lm);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
-  const toggleLayerVisibility = (type) => {
-    setVisibleTypes((prev) => ({ ...prev, [type]: !prev[type] }));
-  };
+  const toggleOpt = (k) => setOpts((o) => ({ ...o, [k]: !o[k] }));
 
-  const activeProfile =
-    SERVICE_PROFILES[dispatchCategory] || SERVICE_PROFILES.hospital;
-
-  const hint =
-    appMode === "dispatch"
-      ? `Click anywhere to trigger a ${activeProfile.title} alert & panic ring.`
-      : points.length === 0
-      ? "Click the map to set the start"
-      : points.length === 1
-      ? "Click again to set the destination"
-      : "Click anywhere to start a new route";
+  const panelProps = useMemo(
+    () => ({ visibleTypes, setVisibleTypes }),
+    [visibleTypes]
+  );
 
   return (
-    <div
-      style={{
-        height: "100vh",
-        position: "relative",
-        fontFamily: "system-ui, sans-serif",
-      }}
-    >
-      <div ref={mapDiv} style={{ position: "absolute", inset: 0 }} />
+    <div className={`app theme-${theme} ${hudHidden ? "hud-hidden" : ""}`}>
+      <div ref={mapDiv} className="map" />
+      <div className="vignette" />
 
-      <div style={styles.panel}>
-        <div style={styles.header}>
-          <h2 style={{ margin: 0, letterSpacing: "-0.02em" }}>ORACLE</h2>
-          <button onClick={toggle3D} style={styles.badgeBtn}>
-            {is3D ? "3D View" : "2D View"}
-          </button>
-        </div>
+      <TopBar
+        mode={mode}
+        onMode={switchMode}
+        theme={theme}
+        onTheme={() => setTheme((t) => (t === "night" ? "day" : "night"))}
+        opts={opts}
+        onToggle={toggleOpt}
+        engineInfo={engineInfo}
+        trafficStatus={trafficStatus}
+        onHelp={() => setShowKeys(true)}
+        trafficShown={mode === "sim" ? dashOpen : opts.traffic && trafficOpen}
+        onTrafficPanel={() => {
+          if (mode === "sim") return setDashOpen((v) => !v);
+          if (!opts.traffic) {
+            setOpts((o) => ({ ...o, traffic: true }));
+            setTrafficOpen(true);
+          } else setTrafficOpen((v) => !v);
+        }}
+      />
 
-        {/* MODE TOGGLE */}
-        <div style={{ display: "flex", gap: 8, marginTop: 10, marginBottom: 10 }}>
-          <button
-            style={{
-              ...styles.toggleBtn,
-              ...(appMode === "route" ? styles.toggleActive : {}),
-            }}
-            onClick={() => switchMode("route")}
-          >
-            Standard Routing
-          </button>
-          <button
-            style={{
-              ...styles.toggleBtn,
-              ...(appMode === "dispatch" ? styles.toggleActiveDispatch : {}),
-            }}
-            onClick={() => switchMode("dispatch")}
-          >
-            🚨 Dispatch
-          </button>
-        </div>
-
-        {/* SEPARATE SERVICE LAYER VISIBILITY */}
-        <div style={styles.layerBar}>
-          {Object.entries(SERVICE_PROFILES).map(([key, prof]) => {
-            const active = visibleTypes[key];
-            const count = UNITS.filter((u) => u.type === key).length;
-            return (
-              <button
-                key={key}
-                onClick={() => toggleLayerVisibility(key)}
-                style={{
-                  ...styles.layerChip,
-                  opacity: active ? 1 : 0.45,
-                  borderColor: active ? prof.color : "#cbd5e1",
-                }}
-                title={`Show/hide ${prof.title} stations (${count})`}
-              >
-                {prof.emoji} {prof.badge} ({count})
-              </button>
-            );
-          })}
-        </div>
-
-        <div style={{ ...styles.hint, marginTop: 10 }}>{hint}</div>
-
-        {appMode === "route" && (
-          <>
-            <div style={styles.row}>
-              <label style={{ flex: 1 }}>
-                Algorithm
-                <select
-                  value={algo}
-                  onChange={(e) => setAlgo(e.target.value)}
-                  style={styles.select}
-                >
-                  <option value="astar">A*</option>
-                  <option value="dijkstra">Dijkstra</option>
-                  <option value="bfs">BFS (fewest segments)</option>
-                  <option value="dfs">DFS (demo only)</option>
-                </select>
-              </label>
-              <label style={{ flex: 1 }}>
-                Optimize
-                <select
-                  value={mode}
-                  onChange={(e) => setMode(e.target.value)}
-                  style={styles.select}
-                >
-                  <option value="time">Fastest</option>
-                  <option value="distance">Shortest</option>
-                </select>
-              </label>
-            </div>
-
-            {route && !route.isDispatch && (
-              <div style={styles.statsBox}>
-                <div style={styles.big}>
-                  {route.time_min} min · {route.distance_km} km
-                </div>
-                <div style={styles.hint}>
-                  {(route.explored ?? 0).toLocaleString()} nodes explored ·{" "}
-                  {route.engine_ms ?? 0} ms in C++
-                </div>
-              </div>
-            )}
-
-            {compare.length > 0 && (
-              <table style={styles.table}>
-                <thead>
-                  <tr>
-                    <th>Algo</th>
-                    <th>km</th>
-                    <th>min</th>
-                    <th>Explored</th>
-                    <th>ms</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {compare.map((c) => (
-                    <tr key={c.algo}>
-                      <td style={{ fontWeight: 500 }}>{c.algo}</td>
-                      <td>{c.distance_km}</td>
-                      <td>{c.time_min}</td>
-                      <td>{(c.explored ?? 0).toLocaleString()}</td>
-                      <td>{c.engine_ms}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </>
-        )}
-
-        {appMode === "dispatch" && (
-          <div style={{ marginTop: 10 }}>
-            {/* DISTINCT SERVICE SELECTOR */}
-            <div style={styles.categoryGrid}>
-              {Object.entries(SERVICE_PROFILES).map(([key, prof]) => {
-                const selected = dispatchCategory === key;
-                return (
-                  <button
-                    key={key}
-                    onClick={() => selectDispatchCategory(key)}
-                    style={{
-                      ...styles.categoryCard,
-                      borderColor: selected ? prof.color : "#cbd5e1",
-                      background: selected ? prof.bgSoft : "#ffffff",
-                    }}
-                  >
-                    <div style={{ fontSize: 16 }}>{prof.emoji}</div>
-                    <div
-                      style={{
-                        fontSize: 11,
-                        fontWeight: 700,
-                        color: selected ? prof.color : "#334155",
-                      }}
-                    >
-                      {prof.badge}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div style={styles.divisionBanner}>
-              Active Protocol: <strong>{activeProfile.title}</strong> · 6 Stations Ready
-            </div>
-
-            {dispatchInfo?.loading && (
-              <div
-                style={{
-                  ...styles.hint,
-                  color: activeProfile.color,
-                  fontWeight: 700,
-                  marginTop: 10,
-                }}
-              >
-                Scanning 6 {activeProfile.unitLabel} stations via A*...
-              </div>
-            )}
-
-            {dispatchInfo?.winner && !dispatchInfo.loading && (
-              <>
-                <div
-                  style={{
-                    ...styles.statsBox,
-                    borderLeft: `4px solid ${activeProfile.color}`,
-                  }}
-                >
-                  <div style={{ fontSize: 11, fontWeight: 700, color: activeProfile.color }}>
-                    DISPATCHED {activeProfile.unitLabel.toUpperCase()} · {dispatchInfo.winner.code}
-                  </div>
-                  <div style={{ fontSize: 15, fontWeight: 700, color: "#0f172a", marginTop: 2 }}>
-                    {activeProfile.emoji} {dispatchInfo.winner.name}
-                  </div>
-
-                  {typeof dispatchInfo.winner.distance_km === "number" && (
-                    <div style={{ fontSize: 13, marginTop: 4 }}>
-                      Distance:{" "}
-                      <strong>{dispatchInfo.winner.distance_km.toFixed(2)} km</strong>
-                    </div>
-                  )}
-                  {typeof dispatchInfo.winner.time_min === "number" && (
-                    <div style={{ fontSize: 13 }}>
-                      ETA: <strong>{dispatchInfo.winner.time_min.toFixed(1)} min</strong>
-                    </div>
-                  )}
-
-                  {/* Live en-route progress bar */}
-                  <div style={{ marginTop: 8 }}>
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        fontSize: 11,
-                        color: "#475569",
-                        marginBottom: 3,
-                      }}
-                    >
-                      <span>
-                        {simProgress < 100 ? "En route to incident" : "Unit on scene"}
-                      </span>
-                      <strong>{simProgress}%</strong>
-                    </div>
-                    <div style={styles.progressTrack}>
-                      <div
-                        style={{
-                          ...styles.progressFill,
-                          width: `${simProgress}%`,
-                          background: activeProfile.color,
-                        }}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {dispatchInfo.candidates?.length > 1 && (
-                  <div style={styles.rankList}>
-                    <div style={styles.rankHeader}>
-                      {activeProfile.title} Fleet Queue
-                    </div>
-                    {dispatchInfo.candidates.map((c, idx) => (
-                      <div key={c.id} style={styles.rankRow}>
-                        <span>
-                          #{idx + 1} <strong>{c.code}</strong> · {c.name}
-                        </span>
-                        <strong>{c.time_min.toFixed(1)}m</strong>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        )}
-
-        {error && (
-          <div style={{ color: "#b91c1c", marginTop: 10, fontSize: 13 }}>
-            {error}
-          </div>
-        )}
-
-        <button onClick={resetAll} style={styles.button}>
-          Reset
+      <aside className={`left-stack ${panelOpen ? "" : "is-collapsed"}`}>
+        <button
+          className="panel-toggle"
+          onClick={() => setPanelOpen((v) => !v)}
+          aria-label={panelOpen ? "Collapse panel" : "Expand panel"}
+          aria-expanded={panelOpen}
+          data-tip={panelOpen ? "Collapse" : "Expand"}
+        >
+          <Icon name={panelOpen ? "left" : "right"} size={16} />
         </button>
-      </div>
+        <div className="left-stack__inner" key={mode}>
+          {mode === "explore" && <ExplorePanel camera={camera} onFly={(lm) => sceneRef.current.flyTo(lm)} saved={saved} savedActions={savedActions} {...panelProps} />}
+          {mode === "route" && (
+            <RoutePanel
+              places={places}
+              algo={algo}
+              setAlgo={setAlgo}
+              optimize={optimize}
+              setOptimize={setOptimize}
+              routes={routes}
+              routeIdx={routeIdx}
+              setRouteIdx={setRouteIdx}
+              loading={routeLoading}
+              turns={turns}
+              compare={compare}
+              live={live}
+              liveState={liveState}
+              showLive={showLive}
+              setShowLive={setShowLive}
+              onDrive={previewDrive}
+              onSimulate={() => {
+                simControls.addOnRoute();
+                toast(`${VEHICLE_TYPES[newType].label} added on this route — open Simulation to control it.`, "info");
+              }}
+              onReset={clearAll}
+              progress={progress}
+            />
+          )}
+          {mode === "algo" && (
+            <AlgoPanel
+              places={places}
+              algo={algo}
+              setAlgo={setAlgo}
+              optimize={optimize}
+              setOptimize={setOptimize}
+              onRun={runViz}
+              loading={vizLoading}
+              result={viz}
+              state={vizState}
+              controls={vizControls}
+            />
+          )}
+          {mode === "sim" && (
+            <SimPanel
+              sim={simSnap}
+              controls={simControls}
+              newType={newType}
+              setNewType={setNewType}
+              globalKmh={globalKmh}
+              setGlobalKmh={setGlobalKmh}
+              canUseRoute={!!route}
+              spawning={spawning}
+              pending={!!simPending}
+              display={{ ...simDisplay, traffic: opts.traffic }}
+              setDisplay={setDisplay}
+            />
+          )}
+          {mode === "dispatch" && (
+            <DispatchPanel
+              category={category}
+              setCategory={(c) => {
+                setCategory(c);
+                setVisibleTypes((v) => ({ ...v, [c]: true }));
+                clearAll();
+              }}
+              dispatch={dispatch}
+              progress={progress}
+              onReset={clearAll}
+              onChase={() => setChase(true)}
+              {...panelProps}
+            />
+          )}
+        </div>
+      </aside>
+
+      {mode === "sim" && dashOpen ? (
+        <SimDashboard sim={simSnap} traffic={opts.traffic ? traffic : null} onClose={() => setDashOpen(false)} />
+      ) : (
+        opts.traffic && (
+          <TrafficPanel
+            open={trafficOpen}
+            setOpen={setTrafficOpen}
+            data={traffic}
+            status={trafficStatus}
+            loading={trafficLoading}
+            error={trafficError}
+            focus={focusCorridor}
+            onFocus={focusOnCorridor}
+            onRefresh={() => loadTraffic(true)}
+            googleTiles={opts.googleTiles}
+            onGoogleTiles={() => toggleOpt("googleTiles")}
+            extraAction={
+              mode === "sim" ? (
+                <button className="icon-btn sm" onClick={() => setDashOpen(true)} data-tip="Simulation stats" aria-label="Simulation stats">
+                  <Icon name="activity" size={14} />
+                </button>
+              ) : null
+            }
+          />
+        )
+      )}
+
+      {selectedVehicle && (
+        <VehicleCard v={selectedVehicle} follow={simSnap.follow} controls={simControls} onClose={() => sceneRef.current.sim.select(null)} />
+      )}
+
+      {building && mode === "explore" && !selectedVehicle && (
+        <BuildingCard
+          info={building}
+          onClose={() => {
+            setBuilding(null);
+            sceneRef.current.selectBuilding(null);
+          }}
+          onFocus={() => {
+            sceneRef.current.focusBuilding(building);
+            setTimeout(() => setOrbit(true), 2200);
+          }}
+          onRoute={routeToBuilding}
+          onDispatch={dispatchToBuilding}
+          onSave={() => setPinEditor({ mode: "new", coords: building.center, point: projectPt(building.center), name: building.poi?.name || "" })}
+        />
+      )}
+
+      <CameraDock
+        landmarks={LANDMARKS}
+        onFly={(lm) => sceneRef.current.flyTo(lm)}
+        orbit={orbit}
+        onOrbit={() => setOrbit((v) => !v)}
+        chase={chase}
+        canChase={progress > 0 && progress < 1}
+        onChase={() => setChase((v) => !v)}
+        pitch={camera.pitch}
+        onPitch={() => sceneRef.current.setPitch(camera.pitch > 20 ? 0 : 62)}
+        onZoom={(d) => sceneRef.current.zoomBy(d)}
+      />
+
+      <Readout camera={camera} cursor={cursor} onNorth={() => sceneRef.current.resetNorth()} />
+      {ready && <Minimap scene={sceneObj} bearing={camera.bearing} pitch={camera.pitch} />}
+
+      <button className="hud-restore" onClick={() => setHudHidden(false)}>
+        Show HUD <kbd>H</kbd>
+      </button>
+
+      {(mode === "explore" || mode === "sim" || mode === "dispatch") && <GlobalSearch search={exploreSearch} />}
+
+      {pinEditor && (
+        <PinEditor
+          key={`${pinEditor.mode}-${pinEditor.place?.id || pinEditor.coords.join(",")}`}
+          editor={pinEditor}
+          onSave={savePin}
+          onDelete={() => {
+            savedPlaces.remove(pinEditor.place.id);
+            toast(`Deleted “${pinEditor.place.name}”.`, "info");
+            setPinEditor(null);
+          }}
+          onRoute={() => routeToSaved(pinEditor.place)}
+          onClose={() => setPinEditor(null)}
+        />
+      )}
+
+      <Toasts items={toasts} />
+      {showKeys && <KeyHelp onClose={() => setShowKeys(false)} />}
+      <BootScreen boot={boot} done={booted} engineInfo={engineInfo} />
     </div>
   );
 }
-
-const styles = {
-  panel: {
-    position: "absolute",
-    top: 14,
-    left: 14,
-    width: 325,
-    maxHeight: "calc(100vh - 28px)",
-    overflowY: "auto",
-    padding: 16,
-    background: "rgba(255, 255, 255, 0.88)",
-    backdropFilter: "blur(12px)",
-    WebkitBackdropFilter: "blur(12px)",
-    border: "1px solid rgba(255, 255, 255, 0.65)",
-    borderRadius: 14,
-    boxShadow: "0 8px 32px rgba(15, 23, 42, 0.2)",
-    fontSize: 14,
-    color: "#0f172a",
-  },
-  header: {
-    display: "flex",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 4,
-  },
-  badgeBtn: {
-    background: "#1e293b",
-    color: "#fff",
-    border: "none",
-    borderRadius: 6,
-    padding: "4px 10px",
-    fontSize: 12,
-    fontWeight: 600,
-    cursor: "pointer",
-  },
-  toggleBtn: {
-    flex: 1,
-    padding: "8px",
-    background: "#f1f5f9",
-    border: "1px solid #cbd5e1",
-    borderRadius: 6,
-    fontSize: 12,
-    fontWeight: 600,
-    cursor: "pointer",
-    color: "#475569",
-  },
-  toggleActive: {
-    background: "#2563eb",
-    color: "#fff",
-    borderColor: "#2563eb",
-  },
-  toggleActiveDispatch: {
-    background: "#dc2626",
-    color: "#fff",
-    borderColor: "#dc2626",
-  },
-  layerBar: {
-    display: "flex",
-    gap: 6,
-    flexWrap: "wrap",
-  },
-  layerChip: {
-    background: "#fff",
-    border: "1px solid #cbd5e1",
-    borderRadius: 999,
-    padding: "3px 8px",
-    fontSize: 11,
-    fontWeight: 600,
-    cursor: "pointer",
-    color: "#1e293b",
-  },
-  categoryGrid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(3, 1fr)",
-    gap: 6,
-  },
-  categoryCard: {
-    padding: "8px 4px",
-    borderRadius: 8,
-    border: "1.5px solid #cbd5e1",
-    cursor: "pointer",
-    textAlign: "center",
-    transition: "all 0.15s ease",
-  },
-  divisionBanner: {
-    marginTop: 8,
-    fontSize: 11.5,
-    color: "#334155",
-    background: "rgba(241, 245, 249, 0.85)",
-    padding: "5px 8px",
-    borderRadius: 6,
-  },
-  filterLabel: {
-    display: "block",
-    fontSize: 12,
-    fontWeight: 600,
-    color: "#334155",
-  },
-  hint: { color: "#475569", fontSize: 13 },
-  row: { display: "flex", gap: 10, marginTop: 12, fontSize: 12, fontWeight: 500 },
-  select: {
-    display: "block",
-    marginTop: 4,
-    width: "100%",
-    padding: "5px 6px",
-    borderRadius: 6,
-    border: "1px solid #cbd5e1",
-    background: "#fff",
-    fontWeight: 400,
-  },
-  statsBox: {
-    marginTop: 10,
-    padding: "9px 11px",
-    background: "rgba(241, 245, 249, 0.92)",
-    borderRadius: 8,
-  },
-  progressTrack: {
-    width: "100%",
-    height: 6,
-    borderRadius: 999,
-    background: "#e2e8f0",
-    overflow: "hidden",
-  },
-  progressFill: {
-    height: "100%",
-    borderRadius: 999,
-    transition: "width 0.08s linear",
-  },
-  rankList: {
-    marginTop: 8,
-    background: "rgba(248, 250, 252, 0.92)",
-    borderRadius: 8,
-    padding: "6px 8px",
-    border: "1px solid #e2e8f0",
-  },
-  rankHeader: {
-    fontSize: 11,
-    fontWeight: 700,
-    color: "#475569",
-    marginBottom: 4,
-    textTransform: "uppercase",
-    letterSpacing: "0.03em",
-  },
-  rankRow: {
-    display: "flex",
-    justifyContent: "space-between",
-    fontSize: 11,
-    padding: "3px 0",
-    borderBottom: "1px solid #f1f5f9",
-  },
-  big: { fontSize: 20, fontWeight: 700, color: "#1d4ed8" },
-  table: {
-    width: "100%",
-    marginTop: 12,
-    fontSize: 12,
-    textAlign: "left",
-    borderCollapse: "collapse",
-  },
-  button: {
-    marginTop: 12,
-    width: "100%",
-    padding: "8px 0",
-    cursor: "pointer",
-    background: "#f1f5f9",
-    border: "1px solid #cbd5e1",
-    borderRadius: 8,
-    fontWeight: 600,
-    color: "#334155",
-  },
-};

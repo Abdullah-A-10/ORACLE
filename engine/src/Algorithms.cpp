@@ -9,6 +9,15 @@
 #include <limits>
 #include <cmath>
 
+// ================= EXPLORATION TRACE =================
+
+static thread_local std::vector<uint32_t>* g_trace = nullptr;
+
+void setSearchTrace(std::vector<uint32_t>* trace) { g_trace = trace; }
+
+static inline void traceExpand(uint32_t n)   { if (g_trace) g_trace->push_back(n); }
+static inline void traceDiscover(uint32_t n) { if (g_trace) g_trace->push_back(n | TRACE_DISCOVER); }
+
 // ================= PATH RECONSTRUCTION =================
 
 // Reconstruct an unweighted path (BFS / DFS)
@@ -94,6 +103,7 @@ SearchResult BFS(const Graph& graph, uint32_t start, uint32_t goal) {
     std::queue<uint32_t> q;
 
     visited[start] = true;
+    traceDiscover(start);
     q.push(start);
 
     while (!q.empty()) {
@@ -102,6 +112,7 @@ SearchResult BFS(const Graph& graph, uint32_t start, uint32_t goal) {
         q.pop();
 
         result.nodes_explored++;
+        traceExpand(current);
 
         if (current == goal) {
             result.found = true;
@@ -115,6 +126,7 @@ SearchResult BFS(const Graph& graph, uint32_t start, uint32_t goal) {
             if (!visited[next]) {
 
                 visited[next] = true;
+                traceDiscover(next);
                 parent[next] = current;
                 parentEdge[next] = edge;
 
@@ -155,6 +167,7 @@ SearchResult DFS(const Graph& graph, uint32_t start, uint32_t goal) {
     std::stack<uint32_t> st;
 
     visited[start] = true;
+    traceDiscover(start);
     st.push(start);
 
     while (!st.empty()) {
@@ -163,6 +176,7 @@ SearchResult DFS(const Graph& graph, uint32_t start, uint32_t goal) {
         st.pop();
 
         result.nodes_explored++;
+        traceExpand(current);
 
         if (current == goal) {
             result.found = true;
@@ -176,6 +190,7 @@ SearchResult DFS(const Graph& graph, uint32_t start, uint32_t goal) {
             if (!visited[next]) {
 
                 visited[next] = true;
+                traceDiscover(next);
                 parent[next] = current;
                 parentEdge[next] = edge;
 
@@ -228,6 +243,7 @@ SearchResult Dijkstra(
     > pq;
 
     dist[start] = 0.0;
+    traceDiscover(start);
     pq.push({0.0, start});
 
     while (!pq.empty()) {
@@ -241,6 +257,7 @@ SearchResult Dijkstra(
 
         visited[current] = true;
         result.nodes_explored++;
+        traceExpand(current);
 
         if (current == goal)
             break;
@@ -262,6 +279,8 @@ SearchResult Dijkstra(
             double newCost = currentCost + weight;
 
             if (newCost < dist[next]) {
+
+                if (dist[next] == INF) traceDiscover(next);
 
                 dist[next] = newCost;
                 parent[next] = current;
@@ -386,6 +405,7 @@ SearchResult AStar(
     > pq;
 
     gScore[start] = 0.0;
+    traceDiscover(start);
 
     double startH = heuristic(graph, start, goal, mode);
 
@@ -402,6 +422,7 @@ SearchResult AStar(
 
         visited[current] = true;
         result.nodes_explored++;
+        traceExpand(current);
 
         if (current == goal)
             break;
@@ -423,6 +444,8 @@ SearchResult AStar(
             double tentativeG = gScore[current] + weight;
 
             if (tentativeG < gScore[next]) {
+
+                if (gScore[next] == INF) traceDiscover(next);
 
                 gScore[next] = tentativeG;
 

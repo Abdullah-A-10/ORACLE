@@ -12,6 +12,13 @@ struct SearchResult {
     double total_cost = 0.0;
 };
 
+// Optional exploration trace (for visualisation). When set, every algorithm appends:
+//   node                 -> node was expanded (popped / settled)
+//   node | TRACE_DISCOVER -> node was first discovered (entered the frontier)
+// Thread-local, so concurrent searches never share a buffer. nullptr = tracing off (default).
+constexpr uint32_t TRACE_DISCOVER = 0x80000000u;
+void setSearchTrace(std::vector<uint32_t>* trace);
+
 enum class CostMode {
     DISTANCE,
     TIME

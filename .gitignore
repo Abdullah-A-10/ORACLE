@@ -14,6 +14,7 @@ engine/*.obj
 # Raw/Processed Data (DO NOT COMMIT - TOO LARGE)
 data/raw/*.graphml
 data/processed/*.bin
+!data/processed/graph.bin
 data/processed/*.geojson
 
 # Node / React
@@ -26,3 +27,8 @@ frontend/.vite/
 .vscode/
 .idea/
 .DS_Store
+
+# Generated
+engine/*.so
+engine/*.dylib
+*.log

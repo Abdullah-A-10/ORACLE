@@ -2,7 +2,9 @@
 #include "../include/Algorithms.h"
 #include "../include/SpatialIndex.h"
 
+#include <algorithm>
 #include <chrono>
+#include <vector>
 #include <cstdint>
 
 #ifdef _WIN32
@@ -63,4 +65,20 @@ ORACLE_API int oracle_route(uint32_t start, uint32_t goal, int algo, int mode,
         stats[1] += e.travel_time_s;
     }
     return static_cast<int>(r.path.size());
+}
+// Same as oracle_route, but also records the exploration order.
+// out_events receives up to max_events entries (node, or node | 0x80000000 for "discovered").
+// *out_event_count is set to the TOTAL number of events (may exceed max_events = truncated).
+ORACLE_API int oracle_route_traced(uint32_t start, uint32_t goal, int algo, int mode,
+                                   uint32_t* out_nodes, int max_nodes, double* stats,
+                                   uint32_t* out_events, int max_events, int* out_event_count) {
+    std::vector<uint32_t> trace;
+    trace.reserve(1 << 16);
+    setSearchTrace(&trace);
+    int n = oracle_route(start, goal, algo, mode, out_nodes, max_nodes, stats);
+    setSearchTrace(nullptr);
+    *out_event_count = static_cast<int>(trace.size());
+    int m = std::min(static_cast<int>(trace.size()), max_events);
+    for (int i = 0; i < m; i++) out_events[i] = trace[i];
+    return n;
 }

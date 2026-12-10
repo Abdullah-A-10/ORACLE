@@ -1,8 +1,8 @@
 {
   "source": "islamabad_drive.graphml",
-  "num_nodes": 65680,
-  "num_edges": 159543,
-  "scc_component_size": 65680,
+  "num_nodes": 65679,
+  "num_edges": 159540,
+  "scc_component_size": 65679,
   "road_classes": {
     "motorway": 0,
     "motorway_link": 1,
