@@ -1,6 +1,12 @@
-# 🚀 ORACLE 3D
+# 🚀 ORACLE 
 
 **Real-World Emergency Routing & 3D Traffic Intelligence for Islamabad.**
+
+<div align="center">
+
+<img src="assets/banner.jpg" alt="ORACLE: 65,680 nodes and 159,543 edges, C++17 routing engine, emergency dispatch and ETA ranking, live traffic intelligence, interactive 3D city and terrain" width="900">
+
+</div>
 
 ORACLE 3D is an intelligent urban routing platform combining a high-performance **C++ routing engine**, **FastAPI backend**, and **interactive React + MapLibre 3D interface** to model real-world road networks, visualize pathfinding algorithms, simulate emergency response vehicles, and analyze traffic conditions.
 
@@ -99,7 +105,7 @@ Representative performance measurements from the processed Islamabad road networ
 |---|---:|---:|
 | A* | 6,179 | 9.9 ms |
 | Dijkstra | 21,097 | 19.9 ms |
-| BFS | 18,500	 | 12.5 ms|
+| BFS | 18,500 | 12.5 ms |
 | DFS | 53,410 | 13.4 ms |
 
 *Results vary with route selection, hardware, and build configuration. DFS does not guarantee an optimal route.*
@@ -243,6 +249,7 @@ Supported modes: `time`, `distance`.
 
 ```text
 ORACLE-3D/
+├── assets/                   # README banner image
 ├── backend/
 │   ├── api/                  # FastAPI and traffic services
 │   └── data_processing/      # OSM data pipeline
