@@ -1,10 +1,10 @@
 # 🚀 ORACLE 
 
-**Real-World Emergency Routing & 3D Traffic Intelligence for Islamabad.**
-
 <div align="center">
 
 <img src="assets/banner.jpg" alt="ORACLE: 65,680 nodes and 159,543 edges, C++17 routing engine, emergency dispatch and ETA ranking, live traffic intelligence, interactive 3D city and terrain" width="900">
+
+<br>
 
 </div>
 
